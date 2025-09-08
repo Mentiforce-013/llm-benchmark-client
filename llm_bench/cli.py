@@ -1,0 +1,37 @@
+from dataclasses import dataclass
+from datetime import datetime
+import argparse
+import os
+import uuid
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="LLM benchmark harness")
+    p.add_argument("--api-url", default="http://127.0.0.1:8000/v1")
+    p.add_argument("--metrics-url", default="http://127.0.0.1:8000/metrics")
+    p.add_argument("--api-key", default="EMPTY")
+    p.add_argument("--model", default="TinyLlama/TinyLlama-1.1B-Chat-v1.0")
+    p.add_argument("--iterations", type=int, default=10)
+    p.add_argument("--max-concurrent", type=int, default=32)
+    p.add_argument("--max-tokens", type=int, default=128)
+    p.add_argument("--outdir", default=None)
+    p.add_argument("--gpu-index", type=int, default=0)
+    p.add_argument("--poll-interval", type=float, default=0.2)
+    p.add_argument("--metrics-interval", type=float, default=0.5)
+    p.add_argument("--workload", choices=["short","long","mixed","demo","file"], default="demo")
+    p.add_argument("--workload-file", default=None, help="Path to a newline-delimited prompts file if --workload file")
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--no-plots", action="store_true")
+    return p
+
+@dataclass
+class RunContext:
+    run_id: str
+    outdir: str
+    args: argparse.Namespace
+
+def prepare_run(args: argparse.Namespace) -> RunContext:
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_id = f"{ts}-{uuid.uuid4().hex[:6]}"
+    outdir = args.outdir or os.path.join("runs", run_id)
+    os.makedirs(outdir, exist_ok=True)
+    return RunContext(run_id=run_id, outdir=outdir, args=args)

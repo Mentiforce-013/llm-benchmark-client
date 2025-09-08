@@ -1,0 +1,65 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+*.eggs/
+*.manifest
+*.spec
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+*.env
+*.venv
+
+# Jupyter / IPython
+.ipynb_checkpoints/
+*.ipynb
+profile_default/
+ipython_config.py
+
+# Build / packaging
+build/
+dist/
+pip-wheel-metadata/
+*.whl
+.eggs/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# --- Project specific ---
+# Run artifacts
+runs/
+*.csv
+*.json
+*.jsonl
+*.md
+*.png
+
+# Old or scratch directories
+old_versions/
+tmp/
+scratch/
+*.bak
+*.swp
+
+# --- IDE / Editor ---
+.vscode/
+.idea/
+*.iml
+
+# OS files
+.DS_Store
+Thumbs.db

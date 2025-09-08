@@ -1,1 +1,12 @@
-python "vllm_client_v2.py" --dataset wikitext103 --dataset-split test --iterations 3 --max-concurrent 16 --max-tokens 256
+In this directory
+
+pip install -e . // installs using pyproject.toml
+
+then
+
+python -m llm_bench // creates llm_bench executable
+
+then
+
+llm_bench --api-url http://127.0.0.1:8000/v1 --metrics-url http://127.0.0.1:8000/metrics `
+  --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --workload demo --iterations 10 --max-concurrent 32

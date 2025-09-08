@@ -1,0 +1,38 @@
+from typing import Dict, List
+import pandas as pd
+import numpy as np
+
+SCHEMA_VERSION = "1.0.0"
+
+def percentiles(series: pd.Series) -> Dict[str, float | None]:
+    s = pd.to_numeric(series, errors="coerce").dropna()
+    if s.empty:
+        return {"mean": None, "p50": None, "p95": None, "p99": None}
+    q = s.quantile([0.50, 0.95, 0.99])
+    return {
+        "mean": float(s.mean()),
+        "p50": float(q.loc[0.50]),
+        "p95": float(q.loc[0.95]),
+        "p99": float(q.loc[0.99]),
+    }
+
+def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty:
+        return pd.DataFrame()
+    bins = [0, 8, 16, 32, 64, 128, 256, 512, 999999]
+    labels = ["(0,8]","(8,16]","(16,32]","(32,64]","(64,128]","(128,256]","(256,512]","512+"]
+    df = df.copy()
+    df["prompt_len_bin"] = pd.cut(df["prompt_tokens"], bins=bins, labels=labels, include_lowest=True)
+    per_bin = (
+        df.groupby("prompt_len_bin")
+          .agg(
+              n=("prompt_len_bin","count"),
+              prompt_tokens_mean=("prompt_tokens","mean"),
+              ttft_s_mean=("ttft_s","mean"),
+              tpot_ms_mean=("tpot_ms","mean"),
+              latency_s_mean=("total_latency_s","mean"),
+              completion_tokens_sum=("completion_tokens","sum"),
+          )
+          .reset_index()
+    )
+    return per_bin

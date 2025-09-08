@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+
+[project]
+name = "llm_bench"
+version = "0.1.0"
+description = "Benchmark harness for custom LLM schedulers vs vLLM"
+requires-python = ">=3.10"
+dependencies = [
+  "pandas",
+  "numpy",
+  "matplotlib",
+  "tiktoken",
+  "openai>=1.30.0",
+  "pynvml",
+]
+
+[project.scripts]
+llm_bench = "llm_bench.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["llm_bench"]
+exclude = ["runs", "old_versions"]
