@@ -1,9 +1,42 @@
-from typing import List
+from typing import List, Optional
+from datasets import load_dataset
+from datasets.utils.logging import set_verbosity_info, set_verbosity_debug, set_verbosity_warning
 import random
 import pathlib
+from transformers import AutoTokenizer
 
-def load_prompts(mode: str, path: str | None, seed: int) -> List[str]:
+set_verbosity_info()
+# set_verbosity_debug()
+# set_verbosity_warning
+
+tokenizer = AutoTokenizer.from_pretrained("TinyLlama/TinyLlama-1.1B-Chat-v1.0")
+def count_tokens(text: str) -> int:
+    return len(tokenizer.encode(text))
+
+def _sample_by_token_window(
+    texts: List[str],
+    n: int,
+    min_tokens: int,
+    max_tokens: int,
+    seed: int
+) -> List[str]:
+    rnd = random.Random(seed)
+    pool = [t.strip() for t in texts if t and t.strip()]
+    pool = [t for t in pool if min_tokens <= count_tokens(t) <= max_tokens]
+    rnd.shuffle(pool)
+    return pool[:n]
+
+def load_prompts(
+    mode: str,
+    path: Optional[str],
+    seed: int,
+    num_prompts: int = 20,
+    min_prompt_toks: int = 128,
+    max_prompt_toks: int = 2048,
+    dataset_split: str = "train",
+) -> List[str]:
     random.seed(seed)
+
     if mode == "demo":
         return [
             "Hello, What's your name?",
@@ -16,15 +49,35 @@ def load_prompts(mode: str, path: str | None, seed: int) -> List[str]:
             "What are the pros and cons of using vLLM’s continuous batching for small prompts?",
         ]
     if mode == "short":
-        return ["What is 2+2?"] * 8
+        return ["What is 2+2?"] * num_prompts
     if mode == "long":
-        base = "Write a thorough analysis of transformers, attention, and scaling laws. Include citations and discuss tradeoffs."
-        return [base for _ in range(8)]
+        base = "Write a thorough analysis of transformers, attention, and scaling laws. Include citations and discuss tradeoffs. " * 20
+        return [base for _ in range(num_prompts)]
     if mode == "mixed":
-        return load_prompts("demo", None, seed) + load_prompts("short", None, seed) + load_prompts("long", None, seed)
+        return load_prompts("demo", None, seed) + load_prompts("short", None, seed, num_prompts=8) + load_prompts("long", None, seed, num_prompts=8)
     if mode == "file":
         if not path:
             raise ValueError("--workload file requires --workload-file")
+        
         text = pathlib.Path(path).read_text(encoding="utf-8")
-        return [ln.strip() for ln in text.splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        return _sample_by_token_window(lines, num_prompts, min_prompt_toks, max_prompt_toks, seed)
+
+    # NEW: dataset-backed modes
+    if mode == "wikitext":
+        print(f"[INFO] Loading WikiText split='{dataset_split}' (this may take a while)...", flush=True)
+        ds = load_dataset("wikitext", "wikitext-103-raw-v1", split=dataset_split)
+        ds = ds.filter(lambda x: min_prompt_toks <= count_tokens(x["text"]) <= max_prompt_toks)
+        ds = ds.shuffle(seed=seed) # important to shuffle before selecting / avoids bias
+        return [x["text"] for x in ds.select(range(num_prompts))]
+
+        
+
+    if mode == "lambada":
+        print(f"[INFO] Loading LAMBADA split='{dataset_split}'...", flush=True)
+        ds = load_dataset("lambada", "en", split=dataset_split)
+        ds = ds.filter(lambda x: min_prompt_toks <= count_tokens(x["text"]) <= max_prompt_toks)
+        ds = ds.shuffle(seed=seed) # important to shuffle before selecting / avoids bias
+        return [x["text"] for x in ds.select(range(num_prompts))]
+
     raise ValueError(f"Unknown workload mode: {mode}")

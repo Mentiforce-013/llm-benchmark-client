@@ -17,10 +17,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--gpu-index", type=int, default=0)
     p.add_argument("--poll-interval", type=float, default=0.2)
     p.add_argument("--metrics-interval", type=float, default=0.5)
-    p.add_argument("--workload", choices=["short","long","mixed","demo","file"], default="demo")
+    p.add_argument("--workload", choices=["short","long","mixed","demo","file","wikitext","lambada"], default="demo")
     p.add_argument("--workload-file", default=None, help="Path to a newline-delimited prompts file if --workload file")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--no-plots", action="store_true")
+    p.add_argument("--num-prompts", type=int, default=20)
+    p.add_argument("--min-prompt-toks", type=int, default=128)
+    p.add_argument("--max-prompt-toks", type=int, default=2048)
+    p.add_argument("--dataset-split", default="train")
     return p
 
 @dataclass

@@ -1,0 +1,154 @@
+cli.py
+    build_parser()
+    Builds the argparse.ArgumentParser with all CLI options (API URLs, model, workload, dataset knobs, etc.).
+    Referenced in: runner.py → main() uses it to parse CLI args
+
+    prepare_run(args)
+    Creates a unique run ID + output directory and returns a RunContext dataclass.
+    Referenced in: runner.py → main() calls it to set up the run context
+
+client.py
+    RequestRecord (dataclass)
+    Data structure for one request’s metadata, timestamps, metrics, results, errors.
+    Referenced in: VLLMClient.send() creates and populates it.
+
+    BackendClient (Protocol)
+    Interface definition requiring a send() method returning RequestRecord.
+    Referenced in: Type hint for backends; implemented by VLLMClient.
+
+    VLLMClient.__init__()
+    Initializes an AsyncOpenAI client with semaphore for concurrency control.
+    Referenced in: runner._run() constructs this client
+
+    VLLMClient.send()
+    Asynchronously sends a prompt to the backend, streams tokens, records timestamps (TTFT, TPOT, latency), errors, etc. Returns RequestRecord.
+    Referenced in: runner._run() schedules tasks for all prompts
+
+metrics.py
+    percentiles(series)
+    Computes mean, p50, p95, p99 for a numeric pandas Series.
+    Referenced in: runner._run() when building latency/performance summaries
+
+    per_bin_summary(df)
+    Groups requests into prompt length bins and aggregates counts + averages.
+    Referenced in: runner._run() to produce per_bin_summary.csv and feed plots
+
+plots.py
+    plot_latency_vs_prompt(df, per_bin, outdir)
+    Makes scatter plots of TTFT, TPOT, latency vs. prompt length, plus throughput by bin.
+    Referenced in: runner._run() (if plots enabled)
+
+    plot_cdfs(df, outdir)
+    Plots cumulative distribution functions for TTFT and total latency.
+    Referenced in: runner._run()
+
+    plot_server_metrics(server_df, outdir)
+    Plots KV cache usage ratio over time from server metrics.
+    Referenced in: runner._run()
+
+reports.py
+    write_json(path, obj)
+    Writes dict as indented JSON.
+    Referenced in: runner._run() to save summary.json
+
+    write_jsonl(path, rows)
+    Writes list of dicts as JSON lines.
+    Referenced in: runner._run() for requests.jsonl
+
+    write_requests_csv(path, rows, columns)
+    Writes list of dicts to CSV with selected columns.
+    Referenced in: runner._run() for requests.csv
+
+    write_markdown_summary(path, summary, per_bin, have_plots)
+    Creates a Markdown report of run summary, per-bin stats, plots.
+    Referenced in: runner._run() to generate summary.md
+
+runner.py
+    _token_counter()
+    Returns a function that encodes strings with tiktoken and counts tokens.
+    Referenced in: _run() to count prompt tokens and pass to client.
+
+    _run(ctx) (async)
+    Core benchmark routine:
+        - Loads prompts (file, synthetic, or dataset-backed via workload.py).
+        - Creates client and telemetry watchers.
+        - Sends requests concurrently with semaphore control.
+        - Collects results, saves JSONL/CSV.
+        - Computes percentiles, per-bin summary, throughput.
+        - Collects server/GPU metrics.
+        - Saves summary JSON/MD and plots.
+    Referenced in: main() runs it with asyncio.run()
+
+    main()
+    CLI entrypoint: parse args, prepare run, call _run, print output dir.
+    Referenced in: __main__.py so that python -m llm_bench or llm-bench invokes it.
+
+telemetry.py
+    parse_prometheus_text(text)
+    Parses Prometheus /metrics output, extracts KV-cache-related metrics.
+    Referenced in: MetricsPoller._poll()
+
+    MetricsPoller.__init__()
+    Sets up polling thread state.
+    Referenced in: runner._run() constructs poller
+
+    MetricsPoller._poll()
+    Background thread loop: fetches /metrics, parses values, appends row.
+    Referenced in: MetricsPoller.start().
+
+    MetricsPoller.start()
+    Launches thread to run _poll.
+    Referenced in: runner._run()
+
+    MetricsPoller.stop_to_df()
+    Stops thread, converts collected rows to pandas DataFrame.
+    Referenced in: runner._run()
+
+    GPUPeakWatcher.__init__()
+    Initializes NVML handles for GPU memory/utilization tracking.
+    Referenced in: runner._run() constructs watcher
+
+    GPUPeakWatcher._poll()
+    Background thread: samples GPU memory/utilization, records peaks.
+    Referenced in: GPUPeakWatcher.start().
+
+    GPUPeakWatcher.start()
+    Launches thread if NVML available.
+    Referenced in: runner._run()
+
+    GPUPeakWatcher.stop()
+    Stops thread and shuts down NVML.
+    Referenced in: runner._run()
+
+    GPUPeakWatcher.peak_mb (property)
+    Returns peak GPU memory usage in MB.
+    Referenced in: runner._run() summary
+
+    GPUPeakWatcher.util_mean_max (property)
+    Returns mean and max GPU utilization percentage.
+    Referenced in: runner._run() summary
+
+workload.py
+    _token_counter()
+    Returns a function that counts tokens using tiktoken.
+    Referenced in: _sample_by_token_window, _sample_by_token_window_streaming.
+
+    _sample_by_token_window(texts, n, min_tokens, max_tokens, seed)
+    Filters and shuffles a list of texts to those within token window.
+    Referenced in: load_prompts("file")
+
+    _sample_by_token_window_streaming(texts_iter, n, min_tokens, max_tokens, seed, max_scan=20000)
+    Iterates over dataset stream with progress bar, tokenizes candidates, collects until n samples.
+    Referenced in: load_prompts("wikitext") and load_prompts("lambada")
+
+    _load_wikitext_raw(split)
+    Loads HuggingFace WikiText-103 dataset split.
+    Referenced in: load_prompts("wikitext")
+
+    _load_lambada(split)
+    Loads HuggingFace LAMBADA dataset split.
+    Referenced in: load_prompts("lambada")
+
+    load_prompts(mode, path, seed, ...)
+    Dispatcher: returns prompts depending on workload mode (demo, short, long, mixed, file, wikitext, lambada).
+    Referenced in: runner._run() to get prompts

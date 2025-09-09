@@ -17,7 +17,15 @@ def _token_counter():
 
 async def _run(ctx):
     args = ctx.args
-    prompts = load_prompts(args.workload, args.workload_file, args.seed)
+    prompts = load_prompts(
+        args.workload,
+        args.workload_file,
+        args.seed,
+        num_prompts=args.num_prompts,
+        min_prompt_toks=args.min_prompt_toks,
+        max_prompt_toks=args.max_prompt_toks,
+        dataset_split=args.dataset_split,
+    )
     sem = asyncio.Semaphore(args.max_concurrent)
     client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id)
     count_tokens = _token_counter()
