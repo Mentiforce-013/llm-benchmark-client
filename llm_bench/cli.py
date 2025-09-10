@@ -25,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--min-prompt-toks", type=int, default=128)
     p.add_argument("--max-prompt-toks", type=int, default=2048)
     p.add_argument("--dataset-split", default="train")
+    p.add_argument("--target-request-rate", type=int, default=500)
     return p
 
 @dataclass

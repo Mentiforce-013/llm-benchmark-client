@@ -1,5 +1,9 @@
 import asyncio, os, json, math
 import pandas as pd
+import numpy as np
+import time
+import random
+import tiktoken
 from .cli import build_parser, prepare_run
 from .workload import load_prompts
 from .client import VLLMClient
@@ -7,7 +11,6 @@ from .telemetry import GPUPeakWatcher, MetricsPoller
 from .metrics import percentiles, per_bin_summary
 from .plots import plot_latency_vs_prompt, plot_cdfs, plot_server_metrics
 from .reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
-import tiktoken
 
 SCHEMA_VERSION = "1.0.0"
 
@@ -40,6 +43,8 @@ async def _run(ctx):
     for pid, p in enumerate(prompts):
         for _ in range(args.iterations):
             tasks.append(client.send(p, pid, args.max_tokens, count_tokens))
+            inter_arrival = np.random.exponential(1.0 / args.target_request_rate)
+            time.sleep(inter_arrival)
 
     wall_start = pd.Timestamp.utcnow().timestamp()
     results = await asyncio.gather(*tasks)
