@@ -1,9 +1,9 @@
 from typing import List, Optional
 from datasets import load_dataset
 from datasets.utils.logging import set_verbosity_info, set_verbosity_debug, set_verbosity_warning
+from transformers import AutoTokenizer
 import random
 import pathlib
-from transformers import AutoTokenizer
 
 set_verbosity_info()
 # set_verbosity_debug()

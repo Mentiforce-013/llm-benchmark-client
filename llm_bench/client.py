@@ -19,6 +19,9 @@ class RequestRecord:
     # timestamps (perf counter, seconds)
     arrival_ts: float = 0.0
     enqueue_ts: Optional[float] = None
+    scheduled_arrival_ts: float | None = None  # Poisson scheduled time
+    admitted_ts: float | None = None           # when put into client queue
+    interarrival_ts: float | None = None
     first_token_ts: Optional[float] = None
     last_token_ts: Optional[float] = None
     completion_ts: Optional[float] = None

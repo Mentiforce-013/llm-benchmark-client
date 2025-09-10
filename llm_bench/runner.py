@@ -1,5 +1,6 @@
-import asyncio, os, json, math
+import asyncio, os
 import pandas as pd
+import numpy as np, time
 from .cli import build_parser, prepare_run
 from .workload import load_prompts
 from .client import VLLMClient
@@ -14,6 +15,42 @@ SCHEMA_VERSION = "1.0.0"
 def _token_counter():
     enc = tiktoken.get_encoding("cl100k_base")
     return lambda s: len(enc.encode(s))
+
+async def poisson_request_stream(prompts, rate, client, max_tokens, count_tokens,
+                                 horizon_s=None, request_budget=None):
+    """
+    Open-loop Poisson arrival generator.
+    - prompts: list of prompt strings (sampled round-robin or random)
+    - rate: average arrival rate λ (requests/sec)
+    - horizon_s: stop after this many seconds (wall clock)
+    - request_budget: stop after this many requests
+    """
+    start = time.perf_counter()
+    count = 0
+    pid = 0
+    n_prompts = len(prompts)
+
+    while True:
+        # stop conditions
+        if horizon_s and (time.perf_counter() - start) >= horizon_s:
+            break
+        if request_budget and count >= request_budget:
+            break
+
+        # exponential inter-arrival sleep
+        inter_arrival = np.random.exponential(scale=1.0 / rate)
+        await asyncio.sleep(inter_arrival)
+
+        # choose prompt (round-robin here, could randomize instead)
+        p = prompts[pid % n_prompts]
+
+        # schedule a request
+        task = asyncio.create_task(client.send(p, pid, max_tokens, count_tokens))
+        yield task
+
+        # increment counters
+        pid += 1
+        count += 1
 
 async def _run(ctx):
     args = ctx.args
@@ -36,12 +73,26 @@ async def _run(ctx):
     poller = MetricsPoller(args.metrics_url, args.metrics_interval)
     poller.start()
 
-    tasks = []
-    for pid, p in enumerate(prompts):
-        for _ in range(args.iterations):
-            tasks.append(client.send(p, pid, args.max_tokens, count_tokens))
-
     wall_start = pd.Timestamp.utcnow().timestamp()
+
+    tasks = []
+    if args.arrival == "closed":
+        for pid, p in enumerate(prompts):
+            for _ in range(args.iterations):
+                tasks.append(client.send(p, pid, args.max_tokens, count_tokens))
+
+    elif args.arrival == "poisson":
+        async for task in poisson_request_stream(
+            prompts,
+            rate=args.lambda_rps,
+            client=client,
+            max_tokens=args.max_tokens,
+            count_tokens=count_tokens,
+            horizon_s=args.horizon_s if args.horizon_s > 0 else None,
+            request_budget=args.request_budget if args.request_budget > 0 else None,
+        ):
+            tasks.append(task)
+
     results = await asyncio.gather(*tasks)
     wall_end = pd.Timestamp.utcnow().timestamp()
 

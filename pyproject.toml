@@ -16,7 +16,6 @@ dependencies = [
   "openai>=1.30.0",
   "nvidia-ml-py",
   "datasets>=2.18.0",
-  "tqdm",
   "transformers"
 ]
 
