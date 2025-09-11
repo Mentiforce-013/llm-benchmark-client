@@ -34,6 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cooldown-s", type=int, default=0)
     p.add_argument("--retry-attempts", type=int, default=1)
     p.add_argument("--retry-backoff-s", type=float, default=0.5)
+    p.add_argument("--sweep", action="store_true", help="Run multiple experiments across λ values and aggregate results")
+    p.add_argument("--sweep-lambdas", type=float, nargs="+", help="List of λ (requests/sec) values to sweep")
+    p.add_argument("--sweep-repeats", type=int, default=3, help="Number of runs to repeat per λ")
+    p.add_argument("--window-s", type=float, default=1.0, help="Window size in seconds for throughput/latency aggregation")
     return p
 
 @dataclass

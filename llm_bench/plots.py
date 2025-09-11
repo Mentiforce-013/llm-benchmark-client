@@ -67,3 +67,116 @@ def plot_server_metrics(server_df: pd.DataFrame, outdir: str):
         plt.plot(server_df["t"], server_df[ratio_key])
         plt.xlabel("Time (s)"); plt.ylabel("KV cache usage ratio"); plt.title("KV Cache Usage Ratio Over Time")
         plt.tight_layout(); plt.savefig(os.path.join(outdir, "kv_usage_ratio_over_time.png")); plt.close()
+
+def build_throughput_latency_windows(
+    df: pd.DataFrame,
+    window_s: float = 1.0,
+    warmup_s: float = 0.0,
+    cooldown_s: float = 0.0,
+    min_points_per_bucket: int = 5
+) -> pd.DataFrame:
+    """Return a DataFrame with one row per window and paired throughput/latency stats."""
+    if df is None or df.empty: 
+        return pd.DataFrame()
+
+    # Only successful completed requests with needed fields
+    cols_needed = {"arrival_ts", "completion_ts", "total_latency_s", "completion_tokens"}
+    if not cols_needed.issubset(df.columns):
+        return pd.DataFrame()
+    d = df.dropna(subset=["completion_ts", "total_latency_s"]).copy()
+
+    # Time range (perf_counter-based)
+    t0 = float(d["arrival_ts"].min()) + warmup_s
+    t1 = float(d["completion_ts"].max()) - cooldown_s
+    if not np.isfinite(t0) or not np.isfinite(t1) or t1 <= t0:
+        return pd.DataFrame()
+
+    # Define fixed windows [t_i, t_i + window_s)
+    edges = np.arange(t0, t1 + window_s, window_s)
+    # Assign each row to the window of its completion time
+    d["win_idx"] = np.searchsorted(edges, d["completion_ts"].values, side="right") - 1
+    # Keep rows that fall into real windows
+    d = d[(d["win_idx"] >= 0) & (d["win_idx"] < len(edges) - 1)]
+
+    # Aggregate per window
+    grp = d.groupby("win_idx")
+    out = grp.agg(
+        n=("total_latency_s", "count"),
+        req_per_s=("total_latency_s", lambda x: len(x) / window_s),
+        tok_per_s=("completion_tokens", lambda x: float(np.nansum(x)) / window_s),
+        lat_p50=("total_latency_s", lambda x: float(np.nanquantile(x, 0.50))),
+        lat_p95=("total_latency_s", lambda x: float(np.nanquantile(x, 0.95))),
+        lat_p99=("total_latency_s", lambda x: float(np.nanquantile(x, 0.99))),
+    ).reset_index()
+
+    # Attach window boundaries
+    out["t_start"] = out["win_idx"].apply(lambda i: float(edges[i]))
+    out["t_end"]   = out["win_idx"].apply(lambda i: float(edges[i+1]))
+    out = out[out["n"] >= min_points_per_bucket].reset_index(drop=True)
+    return out
+
+def plot_throughput_vs_latency_scatter(
+    pairs_df: pd.DataFrame,
+    outdir: str,
+    x_metric: str = "tok_per_s",   # or "req_per_s"
+    y_metric: str = "lat_p95"      # "lat_p50" / "lat_p95" / "lat_p99"
+):
+    if pairs_df is None or pairs_df.empty: 
+        return
+    plt.figure(figsize=(9,6))
+    plt.scatter(pairs_df[x_metric], pairs_df[y_metric], s=20, alpha=0.7)
+    plt.xlabel("Throughput (tokens/s)" if x_metric == "tok_per_s" else "Throughput (req/s)")
+    plt.ylabel(f"Latency (s) — {y_metric}")
+    plt.title("Throughput vs Latency")
+    plt.grid(True, alpha=0.25)
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "throughput_vs_latency_scatter.png"))
+    plt.close()
+
+def plot_throughput_latency_over_time(
+    pairs_df: pd.DataFrame,
+    outdir: str
+):
+    """Optional: time series with two axes, to inspect dynamics."""
+    if pairs_df is None or pairs_df.empty:
+        return
+    plt.figure(figsize=(10,6))
+    ax1 = plt.gca()
+    ax2 = ax1.twinx()
+    tmid = (pairs_df["t_start"] + pairs_df["t_end"]) / 2.0
+    ax1.plot(tmid, pairs_df["tok_per_s"], label="tokens/s")
+    ax1.set_xlabel("Time (s)")
+    ax1.set_ylabel("Throughput (tokens/s)")
+    ax2.plot(tmid, pairs_df["lat_p95"], label="p95 latency (s)")
+    ax2.set_ylabel("p95 latency (s)")
+    ax1.grid(True, alpha=0.25)
+    lines, labels = [], []
+    for ax in (ax1, ax2):
+        L = ax.get_lines()
+        lines += L
+        labels += [l.get_label() for l in L]
+    ax1.legend(lines, labels, loc="upper right")
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "throughput_latency_over_time.png"))
+    plt.close()
+
+def plot_capacity_curve(agg_df: pd.DataFrame, outdir: str):
+    if agg_df.empty: return
+
+    lam = agg_df["lambda_rps"]
+    p95 = agg_df[("lat_p95","mean")]
+    p95_std = agg_df[("lat_p95","std")]
+    thr = agg_df[("throughput_req_per_s","mean")]
+    thr_std = agg_df[("throughput_req_per_s","std")]
+
+    plt.figure(figsize=(8,6))
+    plt.errorbar(thr, p95, xerr=thr_std, yerr=p95_std,
+                 fmt="o-", capsize=4, label="p95 latency")
+    plt.xlabel("Throughput (req/s)")
+    plt.ylabel("p95 Latency (s)")
+    plt.title("Throughput vs Latency (Capacity Curve)")
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "capacity_curve.png"))
+    plt.close()
+

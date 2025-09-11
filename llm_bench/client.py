@@ -50,6 +50,7 @@ class VLLMClient:
         self.run_id = run_id
 
     async def send(self, prompt: str, prompt_id: int, max_tokens: int, tokens_counter) -> RequestRecord:
+
         arrival = time.perf_counter()
         rec = RequestRecord(
             run_id=self.run_id,
@@ -94,3 +95,9 @@ class VLLMClient:
                 rec.error_type = type(e).__name__
                 rec.error = f"{type(e).__name__}: {e}"
         return rec
+
+    async def aclose(self):
+        try:
+            await self.client.aclose()   # closes the underlying httpx.AsyncClient
+        except Exception:
+            pass

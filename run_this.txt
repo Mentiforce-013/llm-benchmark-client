@@ -10,3 +10,7 @@ then
 
 llm_bench --api-url http://127.0.0.1:8000/v1 --metrics-url http://127.0.0.1:8000/metrics `
   --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --workload demo --iterations 10 --max-concurrent 32
+
+For sweeps:
+
+llm_bench --sweep --sweep-lambdas 5 10 15 20 25 --sweep-repeats 3 --horizon-s 60 --workload wikitext --num-prompts 50 --max-concurrent 32 --max-tokens 128

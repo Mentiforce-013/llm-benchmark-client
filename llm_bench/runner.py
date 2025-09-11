@@ -6,8 +6,9 @@ from .workload import load_prompts
 from .client import VLLMClient
 from .telemetry import GPUPeakWatcher, MetricsPoller
 from .metrics import percentiles, per_bin_summary
-from .plots import plot_latency_vs_prompt, plot_cdfs, plot_server_metrics
+from .plots import plot_latency_vs_prompt, plot_cdfs, plot_server_metrics, build_throughput_latency_windows, plot_throughput_vs_latency_scatter, plot_throughput_latency_over_time
 from .reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
+from .sweep import run_sweep
 import tiktoken
 
 SCHEMA_VERSION = "1.0.0"
@@ -67,37 +68,42 @@ async def _run(ctx):
     client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id)
     count_tokens = _token_counter()
 
-    # watchers
-    gpu = GPUPeakWatcher(args.gpu_index, args.poll_interval)
-    gpu.start()
-    poller = MetricsPoller(args.metrics_url, args.metrics_interval)
-    poller.start()
+    try:
 
-    wall_start = pd.Timestamp.utcnow().timestamp()
+        # watchers
+        gpu = GPUPeakWatcher(args.gpu_index, args.poll_interval)
+        gpu.start()
+        poller = MetricsPoller(args.metrics_url, args.metrics_interval)
+        poller.start()
 
-    tasks = []
-    if args.arrival == "closed":
-        for pid, p in enumerate(prompts):
-            for _ in range(args.iterations):
-                tasks.append(client.send(p, pid, args.max_tokens, count_tokens))
+        wall_start = pd.Timestamp.utcnow().timestamp()
 
-    elif args.arrival == "poisson":
-        async for task in poisson_request_stream(
-            prompts,
-            rate=args.lambda_rps,
-            client=client,
-            max_tokens=args.max_tokens,
-            count_tokens=count_tokens,
-            horizon_s=args.horizon_s if args.horizon_s > 0 else None,
-            request_budget=args.request_budget if args.request_budget > 0 else None,
-        ):
-            tasks.append(task)
+        tasks = []
+        if args.arrival == "closed":
+            for pid, p in enumerate(prompts):
+                for _ in range(args.iterations):
+                    tasks.append(client.send(p, pid, args.max_tokens, count_tokens))
 
-    results = await asyncio.gather(*tasks)
-    wall_end = pd.Timestamp.utcnow().timestamp()
+        elif args.arrival == "poisson":
+            async for task in poisson_request_stream(
+                prompts,
+                rate=args.lambda_rps,
+                client=client,
+                max_tokens=args.max_tokens,
+                count_tokens=count_tokens,
+                horizon_s=args.horizon_s if args.horizon_s > 0 else None,
+                request_budget=args.request_budget if args.request_budget > 0 else None,
+            ):
+                tasks.append(task)
 
-    gpu.stop()
-    server_df = poller.stop_to_df()
+        results = await asyncio.gather(*tasks)
+        wall_end = pd.Timestamp.utcnow().timestamp()
+
+        gpu.stop()
+        server_df = poller.stop_to_df()
+
+    finally:
+        await client.aclose()
 
     # persist per-request
     req_jsonl = os.path.join(ctx.outdir, "requests.jsonl")
@@ -116,6 +122,23 @@ async def _run(ctx):
     # DataFrames
     df = pd.DataFrame([r.__dict__ for r in results if not r.error_type])
     err_df = pd.DataFrame([r.__dict__ for r in results if r.error_type])
+
+    # Compute paired throughput/latency windows and save
+    pairs = build_throughput_latency_windows(
+        df,
+        window_s=args.window_s,
+        warmup_s=float(args.warmup_s),
+        cooldown_s=float(args.cooldown_s),
+        min_points_per_bucket=5
+    )
+    pairs_csv = os.path.join(ctx.outdir, "throughput_latency_timeseries.csv")
+    if not pairs.empty:
+        pairs.to_csv(pairs_csv, index=False)
+
+    # Plots
+    if not args.no_plots and not pairs.empty:
+        plot_throughput_vs_latency_scatter(pairs, ctx.outdir, x_metric="tok_per_s", y_metric="lat_p95")
+        plot_throughput_latency_over_time(pairs, ctx.outdir)
 
     # throughput
     total_req = len(results)
@@ -186,7 +209,6 @@ async def _run(ctx):
 
     # plots
     if not args.no_plots:
-        from .plots import plot_latency_vs_prompt, plot_cdfs, plot_server_metrics
         if ok_req:
             plot_latency_vs_prompt(df, per_bin, ctx.outdir)
             plot_cdfs(df, ctx.outdir)
@@ -194,7 +216,6 @@ async def _run(ctx):
             plot_server_metrics(server_df, ctx.outdir)
 
     # markdown
-    from .reports import write_markdown_summary
     write_markdown_summary(
         os.path.join(ctx.outdir, "summary.md"),
         summary,
@@ -205,6 +226,19 @@ async def _run(ctx):
 def main():
     parser = build_parser()
     args = parser.parse_args()
-    ctx = prepare_run(args)
-    asyncio.run(_run(ctx))
-    print(f"[OK] Artifacts in: {ctx.outdir}")
+
+    if args.sweep:
+        # Run multiple experiments
+        lambdas = args.sweep_lambdas or [args.lambda_rps]
+        repeats = args.sweep_repeats
+        run_sweep(
+            args=args,
+            lambdas=lambdas,
+            repeats=repeats,
+            outdir=args.outdir or "sweep_runs"
+        )
+    else:
+        # Single run
+        ctx = prepare_run(args)
+        asyncio.run(_run(ctx))
+        print(f"[OK] Artifacts in: {ctx.outdir}")

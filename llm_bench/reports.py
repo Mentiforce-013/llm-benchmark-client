@@ -61,5 +61,7 @@ def write_markdown_summary(path: str, summary: Dict, per_bin: pd.DataFrame, have
         lines.append("- `cdf_ttft.png`")
         lines.append("- `cdf_total_latency.png`")
         lines.append("- `kv_usage_ratio_over_time.png`")
+        lines.append("- `throughput_vs_latency_scatter.png`")
+        lines.append("- `throughput_latency_over_time.png`")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
