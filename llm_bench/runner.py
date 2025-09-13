@@ -6,7 +6,7 @@ from .workload import load_prompts
 from .client import VLLMClient
 from .telemetry import GPUPeakWatcher, MetricsPoller
 from .metrics import percentiles, per_bin_summary
-from .plots import plot_latency_vs_prompt, plot_cdfs, plot_server_metrics, build_throughput_latency_windows, plot_throughput_vs_latency_scatter, plot_throughput_latency_over_time
+from .plots import build_throughput_latency_windows, generate_benchmark_plots
 from .reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
 from .sweep import run_sweep
 import tiktoken
@@ -39,13 +39,6 @@ async def poisson_request_stream(prompts, rate, client, max_tokens, count_tokens
     request_budget (Optional[int]): If provided and greater than 0, the stream stops after sending this many requests.
 
     Yield (asyncio.Task): An asyncio task representing a single request to the LLM.
-    """
-    """
-    Open-loop Poisson arrival generator.
-    - prompts: list of prompt strings (sampled round-robin or random)
-    - rate: average arrival rate λ (requests/sec)
-    - horizon_s: stop after this many seconds (wall clock)
-    - request_budget: stop after this many requests
     """
     start = time.perf_counter()
     count = 0
@@ -177,20 +170,6 @@ def _calculate_throughput_latency_windows(df, args, ctx):
     if not pairs.empty:
         pairs.to_csv(pairs_csv_path, index=False)
     return pairs
-
-def _generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args):
-    """
-    Generates various plots from the benchmark results.
-    """
-    if not args.no_plots:
-        if not df.empty and not df[df['ttft_s'].notna()].empty: # Ensure there's data for plots
-            plot_latency_vs_prompt(df, per_bin, ctx.outdir)
-            plot_cdfs(df, ctx.outdir)
-        if server_df is not None and not server_df.empty:
-            plot_server_metrics(server_df, ctx.outdir)
-        if not pairs.empty:
-            plot_throughput_vs_latency_scatter(pairs, ctx.outdir, x_metric="tok_per_s", y_metric="lat_p95")
-            plot_throughput_latency_over_time(pairs, ctx.outdir)
 
 def _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watcher, ctx):
     """
@@ -328,7 +307,7 @@ async def _run(ctx):
     per_bin, per_bin_path = _generate_per_bin_summary(df, ctx)
     summary_aggregates["per_bin_path"] = per_bin_path # Store for final summary
 
-    _generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args)
+    generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args)
 
     _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggregates)
 

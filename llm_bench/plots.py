@@ -4,6 +4,48 @@ import matplotlib.pyplot as plt
 import numpy as np
 import os
 
+def generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args):
+    """
+    Generates various plots from the benchmark results.
+    """
+    if not args.no_plots:
+        if not df.empty and not df[df['ttft_s'].notna()].empty: # Ensure there's data for plots
+            plot_latency_vs_prompt(df, per_bin, ctx.outdir)
+            plot_cdfs(df, ctx.outdir)
+        if server_df is not None and not server_df.empty:
+            plot_server_metrics(server_df, ctx.outdir)
+        if not pairs.empty:
+            plot_throughput_vs_latency_scatter(pairs, ctx.outdir, x_metric="tok_per_s", y_metric="lat_p95")
+            plot_throughput_latency_over_time(pairs, ctx.outdir)
+
+def _plot_scatter_with_mean_markers(
+    df: pd.DataFrame,
+    per_bin: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    mean_x_col: str,
+    mean_y_col: str,
+    x_label: str,
+    y_label: str,
+    title: str,
+    filename: str,
+    outdir: str
+):
+    """
+    Generates and saves a scatter plot with mean markers from per-bin data.
+    """
+    plt.figure(figsize=(10, 6))
+    plt.scatter(df[x_col], df[y_col], s=12)
+    plt.xlabel(x_label)
+    plt.ylabel(y_label)
+    plt.title(title)
+    for _, row in per_bin.iterrows():
+        if not math.isnan(row[mean_x_col]) and not math.isnan(row[mean_y_col]):
+            plt.plot([row[mean_x_col]], [row[mean_y_col]], marker="x", markersize=8)
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, filename))
+    plt.close()
+
 def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str):
     """
     Generates and saves scatter plots showing TTFT, TPOT, and total latency against prompt length.
@@ -16,38 +58,41 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
     No explicit return value. Plots are saved to disk.
     """
     if df.empty: return
-    plt.figure(figsize=(10,6))
-    plt.scatter(df["prompt_tokens"], df["ttft_s"], s=12)
-    plt.xlabel("Prompt length (tokens)"); plt.ylabel("TTFT (s)")
-    plt.title("TTFT vs Prompt Length")
-    for _, row in per_bin.iterrows():
-        if not math.isnan(row["prompt_tokens_mean"]) and not math.isnan(row["ttft_s_mean"]):
-            plt.plot([row["prompt_tokens_mean"]],[row["ttft_s_mean"]], marker="x", markersize=8)
-    plt.tight_layout(); plt.savefig(os.path.join(outdir, "ttft_vs_prompt_len.png")); plt.close()
 
-    plt.figure(figsize=(10,6))
-    plt.scatter(df["prompt_tokens"], df["tpot_ms"], s=12)
-    plt.xlabel("Prompt length (tokens)"); plt.ylabel("TPOT (ms/token)")
-    plt.title("TPOT vs Prompt Length")
-    for _, row in per_bin.iterrows():
-        if not math.isnan(row["prompt_tokens_mean"]) and not math.isnan(row["tpot_ms_mean"]):
-            plt.plot([row["prompt_tokens_mean"]],[row["tpot_ms_mean"]], marker="x", markersize=8)
-    plt.tight_layout(); plt.savefig(os.path.join(outdir, "tpot_vs_prompt_len.png")); plt.close()
+    _plot_scatter_with_mean_markers(
+        df, per_bin,
+        x_col="prompt_tokens", y_col="ttft_s",
+        mean_x_col="prompt_tokens_mean", mean_y_col="ttft_s_mean",
+        x_label="Prompt length (tokens)", y_label="TTFT (s)",
+        title="TTFT vs Prompt Length",
+        filename="ttft_vs_prompt_len.png", outdir=outdir
+    )
 
-    plt.figure(figsize=(10,6))
-    plt.scatter(df["prompt_tokens"], df["total_latency_s"], s=12)
-    plt.xlabel("Prompt length (tokens)"); plt.ylabel("Total latency (s)")
-    plt.title("Total Latency vs Prompt Length")
-    for _, row in per_bin.iterrows():
-        if not math.isnan(row["prompt_tokens_mean"]) and not math.isnan(row["latency_s_mean"]):
-            plt.plot([row["prompt_tokens_mean"]],[row["latency_s_mean"]], marker="x", markersize=8)
-    plt.tight_layout(); plt.savefig(os.path.join(outdir, "latency_vs_prompt_len.png")); plt.close()
+    _plot_scatter_with_mean_markers(
+        df, per_bin,
+        x_col="prompt_tokens", y_col="tpot_ms",
+        mean_x_col="prompt_tokens_mean", mean_y_col="tpot_ms_mean",
+        x_label="Prompt length (tokens)", y_label="TPOT (ms/token)",
+        title="TPOT vs Prompt Length",
+        filename="tpot_vs_prompt_len.png", outdir=outdir
+    )
 
-    per_bin = per_bin.copy()
+    _plot_scatter_with_mean_markers(
+        df, per_bin,
+        x_col="prompt_tokens", y_col="total_latency_s",
+        mean_x_col="prompt_tokens_mean", mean_y_col="latency_s_mean",
+        x_label="Prompt length (tokens)", y_label="Total latency (s)",
+        title="Total Latency vs Prompt Length",
+        filename="latency_vs_prompt_len.png", outdir=outdir
+    )
+
+    # Bar plot for completion throughput
+    per_bin_copy = per_bin.copy() # Operate on a copy to avoid modifying original per_bin
     wall_seconds = float(df["completion_ts"].max() - df["arrival_ts"].min()) if not df.empty else 1.0
-    per_bin["throughput_tokens_per_s"] = per_bin["completion_tokens_sum"] / wall_seconds
+    per_bin_copy["throughput_tokens_per_s"] = per_bin_copy["completion_tokens_sum"] / wall_seconds
+
     plt.figure(figsize=(10,6))
-    plt.bar(per_bin["prompt_len_bin"].astype(str), per_bin["throughput_tokens_per_s"])
+    plt.bar(per_bin_copy["prompt_len_bin"].astype(str), per_bin_copy["throughput_tokens_per_s"])
     plt.xlabel("Prompt length bin (tokens)"); plt.ylabel("Throughput (tokens/s, per-bin)")
     plt.title("Completion Throughput by Prompt Length Bin")
     plt.tight_layout(); plt.savefig(os.path.join(outdir, "throughput_by_prompt_len_bin.png")); plt.close()
@@ -204,7 +249,7 @@ def plot_throughput_latency_over_time(
     ax1.plot(tmid, pairs_df["tok_per_s"], label="tokens/s")
     ax1.set_xlabel("Time (s)")
     ax1.set_ylabel("Throughput (tokens/s)")
-    ax2.plot(tmid, pairs_df["lat_p95"], label="p95 latency (s)")
+    ax2.plot(tmid, pairs_df["lat_p95"], label="p95 latency (s)", color="red")
     ax2.set_ylabel("p95 latency (s)")
     ax1.grid(True, alpha=0.25)
     lines, labels = [], []
