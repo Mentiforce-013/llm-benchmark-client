@@ -43,11 +43,6 @@ pip-delete-this-directory.txt
 # Run artifacts
 runs/
 sweep_runs/
-*.csv
-*.json
-*.jsonl
-*.md
-*.png
 
 # Old or scratch directories
 old_versions/
