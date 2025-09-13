@@ -3,12 +3,30 @@ from .cli import prepare_run
 from .plots import plot_capacity_curve
 
 def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
+    """
+    Orchestrates a series of benchmark runs (a "sweep") across different request rates (lambdas).
+    It runs multiple repetitions for each lambda, collects summaries, aggregates results,
+    and generates a capacity curve plot.
+
+    args (argparse.Namespace): The parsed command-line arguments for the sweep.
+    lambdas (List[float]): A list of lambda (requests/sec) values to test.
+    repeats (int): The number of times to repeat the benchmark for each lambda value.
+    outdir (str): The base output directory for all sweep runs and aggregate results.
+
+    Return (Tuple[pd.DataFrame, pd.DataFrame]): A tuple containing the raw sweep results DataFrame and the aggregated sweep results DataFrame.
+    """
     os.makedirs(outdir, exist_ok=True)
 
-
-
-
     async def run_all():
+        """
+        Asynchronously executes all individual benchmark runs within the sweep.
+        It iterates through each lambda and repetition, sets up run context,
+        calls the main runner function, and collects summary metrics.
+
+        No input.
+
+        Return (pd.DataFrame): A DataFrame containing raw metrics collected from each individual run within the sweep.
+        """
         from .runner import _run # import here to avoid circular dependency
 
         rows = []

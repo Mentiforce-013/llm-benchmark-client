@@ -11,6 +11,13 @@ set_verbosity_info()
 
 tokenizer = AutoTokenizer.from_pretrained("TinyLlama/TinyLlama-1.1B-Chat-v1.0")
 def count_tokens(text: str) -> int:
+    """
+    Counts the number of tokens in a given text string using the pre-loaded tokenizer.
+
+    text (str): The input string to tokenize.
+
+    Return (int): The number of tokens in the input string.
+    """
     return len(tokenizer.encode(text))
 
 def _sample_by_token_window(
@@ -35,6 +42,20 @@ def load_prompts(
     max_prompt_toks: int = 2048,
     dataset_split: str = "train",
 ) -> List[str]:
+    """
+    Loads or generates a list of prompts based on the specified mode and parameters.
+    It supports various workload types including demo, short, long, mixed, file-based, and dataset-backed prompts.
+
+    mode (str): The workload mode (e.g., "demo", "short", "long", "mixed", "file", "wikitext", "lambada").
+    path (Optional[str]): Path to a file for "file" mode, or None otherwise.
+    seed (int): Random seed for reproducibility.
+    num_prompts (int): The desired number of prompts to load/generate.
+    min_prompt_toks (int): Minimum token length for sampled prompts.
+    max_prompt_toks (int): Maximum token length for sampled prompts.
+    dataset_split (str): Dataset split (e.g., "train", "validation") for dataset-backed modes.
+
+    Return (List[str]): A list of prompt strings.
+    """
     random.seed(seed)
 
     if mode == "demo":

@@ -14,11 +14,32 @@ import tiktoken
 SCHEMA_VERSION = "1.0.0"
 
 def _token_counter():
+    """
+    Creates and returns a token counting function using `tiktoken`.
+
+    No input.
+
+    Return (Callable[[str], int]): A function that takes a string and returns its token count based on "cl100k_base" encoding.
+    """
     enc = tiktoken.get_encoding("cl100k_base")
     return lambda s: len(enc.encode(s))
 
 async def poisson_request_stream(prompts, rate, client, max_tokens, count_tokens,
                                  horizon_s=None, request_budget=None):
+    """
+    Generates a stream of requests following a Poisson arrival process.
+    It yields asyncio tasks for sending requests, respecting an average arrival rate and optional stop conditions.
+
+    prompts (List[str]): A list of prompt strings to be used for requests.
+    rate (float): The average request arrival rate (λ requests/second).
+    client (VLLMClient): The client instance used to send requests.
+    max_tokens (int): The maximum number of tokens for completion in each request.
+    count_tokens (Callable[[str], int]): A function to count tokens in a prompt.
+    horizon_s (Optional[int]): If provided and greater than 0, the stream stops after this many wall-clock seconds.
+    request_budget (Optional[int]): If provided and greater than 0, the stream stops after sending this many requests.
+
+    Yield (asyncio.Task): An asyncio task representing a single request to the LLM.
+    """
     """
     Open-loop Poisson arrival generator.
     - prompts: list of prompt strings (sampled round-robin or random)
@@ -54,6 +75,15 @@ async def poisson_request_stream(prompts, rate, client, max_tokens, count_tokens
         count += 1
 
 async def _run(ctx):
+    """
+    Executes a single benchmark run based on the provided context.
+    It sets up the client and watchers, runs the load test (closed-loop or Poisson), collects results,
+    computes metrics, generates plots, and writes all artifacts to the output directory.
+
+    ctx (RunContext): An object containing run-specific arguments and metadata.
+
+    No explicit return value. Results and artifacts are persisted to disk.
+    """
     args = ctx.args
     prompts = load_prompts(
         args.workload,
@@ -224,6 +254,14 @@ async def _run(ctx):
     )
 
 def main():
+    """
+    Parses command-line arguments and initiates either a single benchmark run or a sweep of runs.
+    This is the main entry point for the LLM benchmarking tool.
+
+    No input.
+
+    No explicit return value. It orchestrates the benchmark execution and artifact generation.
+    """
     parser = build_parser()
     args = parser.parse_args()
 

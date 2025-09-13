@@ -5,6 +5,16 @@ import numpy as np
 import os
 
 def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str):
+    """
+    Generates and saves scatter plots showing TTFT, TPOT, and total latency against prompt length.
+    It also includes bar plots for completion throughput by prompt length bin.
+
+    df (pd.DataFrame): DataFrame containing per-request metrics.
+    per_bin (pd.DataFrame): DataFrame with aggregated metrics per prompt length bin.
+    outdir (str): The output directory path to save the plots.
+
+    No explicit return value. Plots are saved to disk.
+    """
     if df.empty: return
     plt.figure(figsize=(10,6))
     plt.scatter(df["prompt_tokens"], df["ttft_s"], s=12)
@@ -43,6 +53,14 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
     plt.tight_layout(); plt.savefig(os.path.join(outdir, "throughput_by_prompt_len_bin.png")); plt.close()
 
 def plot_cdfs(df: pd.DataFrame, outdir: str):
+    """
+    Generates and saves Cumulative Distribution Function (CDF) plots for Time to First Token (TTFT) and Total Latency.
+
+    df (pd.DataFrame): DataFrame containing per-request metrics.
+    outdir (str): The output directory path to save the plots.
+
+    No explicit return value. Plots are saved to disk.
+    """
     if df.empty: return
     for col, title, fname in [
         ("ttft_s", "CDF: Time to First Token", "cdf_ttft.png"),
@@ -57,6 +75,14 @@ def plot_cdfs(df: pd.DataFrame, outdir: str):
         plt.tight_layout(); plt.savefig(os.path.join(outdir, fname)); plt.close()
 
 def plot_server_metrics(server_df: pd.DataFrame, outdir: str):
+    """
+    Generates and saves a time-series plot for KV cache usage ratio from server metrics.
+
+    server_df (pd.DataFrame): DataFrame containing time-series server metrics.
+    outdir (str): The output directory path to save the plots.
+
+    No explicit return value. Plots are saved to disk.
+    """
     if server_df is None or server_df.empty: return
     ratio_key = None
     for cand in ["vllm_gpu_kv_cache_usage_ratio", "vllm_kv_cache_usage_ratio", "vllm_kvcache_usage_ratio", "vllm:gpu_kv_cache_usage_ratio", "vllm:kv_cache_usage_ratio"]:
@@ -75,6 +101,18 @@ def build_throughput_latency_windows(
     cooldown_s: float = 0.0,
     min_points_per_bucket: int = 5
 ) -> pd.DataFrame:
+    """
+    Aggregates per-request data into fixed-size time windows to compute paired throughput and latency statistics.
+    It considers warmup and cooldown periods to focus on stable-state performance.
+
+    df (pd.DataFrame): DataFrame containing per-request metrics, including 'arrival_ts', 'completion_ts', 'total_latency_s', and 'completion_tokens'.
+    window_s (float): The size of the time window in seconds for aggregation.
+    warmup_s (float): Duration in seconds from the start of the test to exclude from analysis.
+    cooldown_s (float): Duration in seconds from the end of the test to exclude from analysis.
+    min_points_per_bucket (int): Minimum number of data points required for a window to be included in the output.
+
+    Return (pd.DataFrame): A DataFrame with one row per valid window, containing throughput (requests/s, tokens/s) and latency percentiles (p50, p95, p99). Returns an empty DataFrame if input is invalid or no valid windows are found.
+    """
     """Return a DataFrame with one row per window and paired throughput/latency stats."""
     if df is None or df.empty: 
         return pd.DataFrame()
@@ -121,6 +159,16 @@ def plot_throughput_vs_latency_scatter(
     x_metric: str = "tok_per_s",   # or "req_per_s"
     y_metric: str = "lat_p95"      # "lat_p50" / "lat_p95" / "lat_p99"
 ):
+    """
+    Generates and saves a scatter plot of throughput versus latency.
+
+    pairs_df (pd.DataFrame): DataFrame containing aggregated throughput and latency data per time window.
+    outdir (str): The output directory path to save the plot.
+    x_metric (str): The column name from `pairs_df` to use for the X-axis (e.g., "tok_per_s" or "req_per_s").
+    y_metric (str): The column name from `pairs_df` to use for the Y-axis (e.g., "lat_p50", "lat_p95", "lat_p99").
+
+    No explicit return value. The plot is saved to disk.
+    """
     if pairs_df is None or pairs_df.empty: 
         return
     plt.figure(figsize=(9,6))
@@ -137,6 +185,15 @@ def plot_throughput_latency_over_time(
     pairs_df: pd.DataFrame,
     outdir: str
 ):
+    """
+    Generates and saves a time-series plot showing throughput and latency over the duration of the benchmark run.
+    This plot uses two Y-axes for clear visualization of both metrics.
+
+    pairs_df (pd.DataFrame): DataFrame containing aggregated throughput and latency data per time window, with 't_start' and 't_end' for time.
+    outdir (str): The output directory path to save the plot.
+
+    No explicit return value. The plot is saved to disk.
+    """
     """Optional: time series with two axes, to inspect dynamics."""
     if pairs_df is None or pairs_df.empty:
         return
@@ -161,6 +218,15 @@ def plot_throughput_latency_over_time(
     plt.close()
 
 def plot_capacity_curve(agg_df: pd.DataFrame, outdir: str):
+    """
+    Generates and saves a capacity curve plot, showing the relationship between throughput and p95 latency.
+    It includes error bars for mean and standard deviation from sweep experiments.
+
+    agg_df (pd.DataFrame): DataFrame containing aggregated sweep results, including mean and standard deviation for throughput and latency metrics.
+    outdir (str): The output directory path to save the plot.
+
+    No explicit return value. The plot is saved to disk.
+    """
     if agg_df.empty: return
 
     lam = agg_df["lambda_rps"]

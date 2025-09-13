@@ -5,6 +5,14 @@ import numpy as np
 SCHEMA_VERSION = "1.0.0"
 
 def percentiles(series: pd.Series) -> Dict[str, float | None]:
+    """
+    Calculates mean and key percentiles (P50, P95, P99) for a given pandas Series.
+    It cleans the series by converting to numeric and dropping NaN values before computation.
+
+    series (pd.Series): The input data series for which to compute percentiles.
+
+    Return (Dict[str, float | None]): A dictionary containing the mean, p50, p95, and p99 values. Returns None if the series is empty.
+    """
     s = pd.to_numeric(series, errors="coerce").dropna()
     if s.empty:
         return {"mean": None, "p50": None, "p95": None, "p99": None}
@@ -17,6 +25,14 @@ def percentiles(series: pd.Series) -> Dict[str, float | None]:
     }
 
 def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Summarizes benchmark metrics by prompt token length bins.
+    It categorizes requests into predefined bins based on prompt token count and calculates aggregate statistics for each bin.
+
+    df (pd.DataFrame): DataFrame containing per-request metrics, including 'prompt_tokens', 'ttft_s', 'tpot_ms', 'total_latency_s', and 'completion_tokens'.
+
+    Return (pd.DataFrame): A DataFrame showing aggregated metrics (count, mean prompt tokens, mean TTFT, mean TPOT, mean latency, sum completion tokens) for each prompt length bin. Returns an empty DataFrame if the input is empty.
+    """
     if df.empty:
         return pd.DataFrame()
     bins = [0, 8, 16, 32, 64, 128, 256, 512, 999999]

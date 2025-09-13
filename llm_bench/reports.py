@@ -3,20 +3,58 @@ from typing import List, Dict
 import pandas as pd
 
 def write_json(path: str, obj: Dict):
+    """
+    Writes a dictionary to a JSON file with pretty-printing.
+
+    path (str): The file path where the JSON object will be written.
+    obj (Dict): The dictionary to write to the file.
+
+    No explicit return value.
+    """
     with open(path, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=2)
 
 def write_jsonl(path: str, rows: List[Dict]):
+    """
+    Writes a list of dictionaries to a JSON Lines (JSONL) file. Each dictionary is written as a separate JSON object on a new line.
+
+    path (str): The file path where the JSONL data will be written.
+    rows (List[Dict]): A list of dictionaries, where each dictionary represents a record.
+
+    No explicit return value.
+    """
     with open(path, "w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 def write_requests_csv(path: str, rows: List[Dict], columns: List[str]):
+    """
+    Writes a list of dictionaries to a CSV file.
+    It uses a predefined list of columns and ignores any extra fields in the dictionaries.
+
+    path (str): The file path where the CSV data will be written.
+    rows (List[Dict]): A list of dictionaries, where each dictionary represents a row of data.
+    columns (List[str]): A list of column names to include in the CSV.
+
+    No explicit return value.
+    """
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         w.writeheader(); w.writerows(rows)
 
 def write_markdown_summary(path: str, summary: Dict, per_bin: pd.DataFrame, have_plots: bool):
+    """
+    Generates and writes a comprehensive summary report in Markdown format.
+    The report includes overall benchmark statistics, latency percentiles, KV-cache metrics,
+    per-bin summaries, and references to generated plots.
+
+    path (str): The file path where the Markdown summary will be written.
+    summary (Dict): A dictionary containing overall aggregated benchmark results.
+    per_bin (pd.DataFrame): A DataFrame with metrics aggregated by prompt length bins.
+    have_plots (bool): A flag indicating whether plots were generated, to include plot references.
+
+    No explicit return value. The Markdown report is saved to disk.
+    """
     def fmt4(m):
         if not m or m.get("mean") is None: return "n/a"
         return f"mean={m['mean']:.4f}, p50={m['p50']:.4f}, p95={m['p95']:.4f}, p99={m['p99']:.4f}"
