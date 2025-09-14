@@ -50,7 +50,17 @@ class VLLMClient:
         self.run_id = run_id
 
     async def send(self, prompt: str, prompt_id: int, max_tokens: int, tokens_counter) -> RequestRecord:
+        """
+        Sends a single prompt to the LLM and records performance metrics.
+        It manages the request lifecycle from arrival to completion, including streaming response handling.
 
+        prompt (str): The text prompt to send to the LLM.
+        prompt_id (int): An identifier for the prompt.
+        max_tokens (int): The maximum number of tokens to generate for the completion.
+        tokens_counter (Callable[[str], int]): A function to count tokens in a given string.
+
+        Return (RequestRecord): A dataclass instance containing all collected metrics and results for this request.
+        """
         arrival = time.perf_counter()
         rec = RequestRecord(
             run_id=self.run_id,
@@ -97,6 +107,13 @@ class VLLMClient:
         return rec
 
     async def aclose(self):
+        """
+        Closes the underlying asynchronous HTTP client used for sending requests.
+
+        No input.
+
+        No explicit return value.
+        """
         try:
             await self.client.aclose()   # closes the underlying httpx.AsyncClient
         except Exception:

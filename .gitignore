@@ -43,11 +43,6 @@ pip-delete-this-directory.txt
 # Run artifacts
 runs/
 sweep_runs/
-*.csv
-*.json
-*.jsonl
-*.md
-*.png
 
 # Old or scratch directories
 old_versions/
@@ -64,3 +59,6 @@ scratch/
 # OS files
 .DS_Store
 Thumbs.db
+.aider*
+*.exe
+*.lnk

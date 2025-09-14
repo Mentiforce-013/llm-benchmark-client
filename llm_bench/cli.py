@@ -5,8 +5,16 @@ import os
 import uuid
 
 def build_parser() -> argparse.ArgumentParser:
+    """
+    Constructs and returns an ArgumentParser configured for the LLM benchmark harness.
+    It defines all available command-line arguments for controlling benchmark behavior.
+
+    No input.
+
+    Return (argparse.ArgumentParser): An ArgumentParser instance with all benchmark-related arguments defined.
+    """
     p = argparse.ArgumentParser(description="LLM benchmark harness")
-    p.add_argument("--api-url", default="http://127.0.0.1:8000/v1")
+    p.add_argument("--api-url", default="http://127.00.1:8000/v1")
     p.add_argument("--metrics-url", default="http://127.0.0.1:8000/metrics")
     p.add_argument("--api-key", default="EMPTY")
     p.add_argument("--model", default="TinyLlama/TinyLlama-1.1B-Chat-v1.0")
@@ -47,6 +55,13 @@ class RunContext:
     args: argparse.Namespace
 
 def prepare_run(args: argparse.Namespace) -> RunContext:
+    """
+    Prepares the context for a benchmark run by generating a unique run ID and setting up the output directory.
+
+    args (argparse.Namespace): The parsed command-line arguments.
+
+    Return (RunContext): A dataclass containing the generated run ID, output directory path, and the original arguments.
+    """
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_id = f"{ts}-{uuid.uuid4().hex[:6]}"
     outdir = args.outdir or os.path.join("runs", run_id)

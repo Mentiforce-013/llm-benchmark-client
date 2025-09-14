@@ -13,6 +13,14 @@ KV_KEYS_CANDIDATES = [
 ]
 
 def parse_prometheus_text(text: str) -> Dict[str, float]:
+    """
+    Parses Prometheus-style text output into a dictionary of metric names and their float values.
+    It specifically looks for metrics relevant to vLLM KV cache usage based on a list of candidate keys.
+
+    text (str): The raw text output from a Prometheus metrics endpoint.
+
+    Return (Dict[str, float]): A dictionary where keys are Prometheus metric names (from `KV_KEYS_CANDIDATES`) and values are their parsed float values.
+    """
     out: Dict[str, float] = {}
     for line in text.splitlines():
         if not line or line.startswith("#"):
@@ -41,6 +49,14 @@ class MetricsPoller:
         self._thr: Optional[threading.Thread] = None
 
     def _poll(self):
+        """
+        Continuously polls the Prometheus metrics URL at a fixed interval.
+        This method runs in a separate thread and appends collected metrics to `self.rows`.
+
+        No input.
+
+        No explicit return value.
+        """
         start = time.perf_counter()
         while not self._stop.is_set():
             now = time.perf_counter() - start
@@ -56,10 +72,24 @@ class MetricsPoller:
             time.sleep(self.interval)
 
     def start(self):
+        """
+        Starts the polling thread for collecting metrics.
+
+        No input.
+
+        No explicit return value.
+        """
         self._thr = threading.Thread(target=self._poll, daemon=True)
         self._thr.start()
 
     def stop_to_df(self) -> Optional[pd.DataFrame]:
+        """
+        Stops the polling thread and converts the collected raw metric rows into a pandas DataFrame.
+
+        No input.
+
+        Return (Optional[pd.DataFrame]): A DataFrame containing time-series server metrics, or None if no data was collected.
+        """
         self._stop.set()
         if self._thr:
             self._thr.join(timeout=2.0)
@@ -86,6 +116,14 @@ class GPUPeakWatcher:
             self._ok = False
 
     def _poll(self):
+        """
+        Continuously polls the GPU for memory usage and utilization.
+        This method runs in a separate thread and updates `_peak_bytes` and `util_samples`.
+
+        No input.
+
+        No explicit return value.
+        """
         if not self._ok:
             return
         while not self._stop.is_set():
@@ -100,11 +138,25 @@ class GPUPeakWatcher:
             time.sleep(self.interval)
 
     def start(self):
+        """
+        Starts the GPU monitoring thread if NVML initialization was successful.
+
+        No input.
+
+        No explicit return value.
+        """
         if self._ok:
             self._thr = threading.Thread(target=self._poll, daemon=True)
             self._thr.start()
 
     def stop(self):
+        """
+        Stops the GPU monitoring thread and attempts to shut down the NVML library.
+
+        No input.
+
+        No explicit return value.
+        """
         self._stop.set()
         if self._thr:
             self._thr.join(timeout=1.0)
