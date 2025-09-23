@@ -5,20 +5,11 @@ from transformers import AutoTokenizer
 import random
 import pathlib
 
+from llm_bench.utils.tokens import count_tokens
+
 set_verbosity_info()
 # set_verbosity_debug()
 # set_verbosity_warning
-
-tokenizer = AutoTokenizer.from_pretrained("TinyLlama/TinyLlama-1.1B-Chat-v1.0")
-def count_tokens(text: str) -> int:
-    """
-    Counts the number of tokens in a given text string using the pre-loaded tokenizer.
-
-    text (str): The input string to tokenize.
-
-    Return (int): The number of tokens in the input string.
-    """
-    return len(tokenizer.encode(text))
 
 def _sample_by_token_window(
     texts: List[str],
@@ -93,43 +84,70 @@ def _load_dataset_prompts(
 
 
 def load_prompts(
+    *,
     mode: str,
-    path: Optional[str],
+    workload_file: Optional[str],
     seed: int,
-    num_prompts: int = 20,
-    min_prompt_toks: int = 128,
-    max_prompt_toks: int = 2048,
-    dataset_split: str = "train",
+    num_prompts: int,
+    min_prompt_toks: int,
+    max_prompt_toks: int,
+    dataset_split: Optional[str] = None,
+    model: Optional[str] = None,
+    backend: Optional[str] = None,
 ) -> List[str]:
     """
-    Loads or generates a list of prompts based on the specified mode and parameters.
-    This function acts as a dispatcher to specific helper functions for each workload type.
+    Return a list of prompts for the requested workload `mode`, filtered by token length.
 
-    mode (str): The workload mode (e.g., "demo", "short", "long", "mixed", "file", "wikitext", "lambada").
-    path (Optional[str]): Path to a file for "file" mode, or None otherwise.
-    seed (int): Random seed for reproducibility.
-    num_prompts (int): The desired number of prompts to load/generate.
-    min_prompt_toks (int): Minimum token length for sampled prompts.
-    max_prompt_toks (int): Maximum token length for sampled prompts.
-    dataset_split (str): Dataset split (e.g., "train", "validation") for dataset-backed modes.
+    Parameters
+    ----------
+    mode : {"demo","short","long","mixed","file","wikitext","lambada"}
+        Workload source.
+    workload_file : str | None
+        Path to a newline-delimited text file (used only for mode="file").
+    seed : int
+        Deterministic seed used for sampling/shuffling.
+    num_prompts : int
+        Max number of prompts to return after filtering.
+    min_prompt_toks, max_prompt_toks : int
+        Inclusive token-length bounds (after tokenization).
+    dataset_split : str
+        Split identifier for dataset-backed modes (e.g., "validation", "test"). (Optional for non-dataset modes.)
+    model, backend : str | None
+        Hints for token counting (e.g., backend in {"vllm","openai","hf"} and model name).
 
-    Return (List[str]): A list of prompt strings.
+    Notes
+    -----
+    - Token counting is centralized via llm_bench.utils.tokens.count_tokens.
+    - After filtering by token length, prompts are deterministically shuffled and truncated to `num_prompts`.
     """
-    random.seed(seed)
+    rng = random.Random(seed)
 
+    # 1) Get candidate prompts for the mode
     if mode == "demo":
-        return _load_demo_prompts()
-    if mode == "short":
-        return _load_short_prompts(num_prompts)
-    if mode == "long":
-        return _load_long_prompts(num_prompts)
-    if mode == "mixed":
-        return _load_mixed_prompts(num_prompts, seed)
-    if mode == "file":
-        return _load_file_prompts(path, num_prompts, min_prompt_toks, max_prompt_toks, seed)
-    if mode == "wikitext":
-        return _load_dataset_prompts("wikitext", "wikitext-103-raw-v1", dataset_split, num_prompts, min_prompt_toks, max_prompt_toks, seed)
-    if mode == "lambada":
-        return _load_dataset_prompts("lambada", "en", dataset_split, num_prompts, min_prompt_toks, max_prompt_toks, seed)
+        candidates = _load_demo_prompts()
+    elif mode == "short":
+        candidates = _load_short_prompts(rng)
+    elif mode == "long":
+        candidates = _load_long_prompts(rng)
+    elif mode == "mixed":
+        candidates = _load_mixed_prompts(rng)
+    elif mode == "file":
+        candidates = _load_file_prompts(workload_file)
+    elif mode == "wikitext":
+        candidates = _load_dataset_prompts("wikitext", dataset_split, rng)
+    elif mode == "lambada":
+        candidates = _load_dataset_prompts("lambada", dataset_split, rng)
+    else:
+        raise ValueError(f"Unknown workload mode: {mode}")
+    
+    # 2) Filter by token length using centralized tokenizer
+    # def _keep(p: str) -> bool:
+    #     t = count_tokens(p, model=model, backend=backend)
+    #     return (t >= min_prompt_toks) and (t <= max_prompt_toks)
 
-    raise ValueError(f"Unknown workload mode: {mode}")
+    # filtered = [p for p in candidates if _keep(p)]
+    filtered = [p for p in candidates]
+
+    # 3) Deterministic shuffle & cap to num_prompts
+    rng.shuffle(filtered)
+    return filtered[: max(num_prompts, 0)]

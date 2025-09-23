@@ -4,6 +4,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import os
 
+from llm_bench.analysis.metrics import percentiles
+
+
 def generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args):
     """
     Generates various plots from the benchmark results.

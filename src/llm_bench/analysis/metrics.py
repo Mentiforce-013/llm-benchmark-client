@@ -2,8 +2,6 @@ from typing import Dict, List
 import pandas as pd
 import numpy as np
 
-SCHEMA_VERSION = "1.0.0"
-
 def percentiles(series: pd.Series) -> Dict[str, float | None]:
     """
     Calculates mean and key percentiles (P50, P95, P99) for a given pandas Series.

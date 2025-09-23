@@ -43,6 +43,12 @@ pip-delete-this-directory.txt
 # Run artifacts
 runs/
 sweep_runs/
+llm_bench/runs/
+*.csv
+*.jsonl
+*.png
+__pycache__/
+.pytest_cache/
 
 # Old or scratch directories
 old_versions/

@@ -14,7 +14,7 @@ def build_parser() -> argparse.ArgumentParser:
     Return (argparse.ArgumentParser): An ArgumentParser instance with all benchmark-related arguments defined.
     """
     p = argparse.ArgumentParser(description="LLM benchmark harness")
-    p.add_argument("--api-url", default="http://127.00.1:8000/v1")
+    p.add_argument("--api-url", default="http://127.0.0.1:8000/v1")
     p.add_argument("--metrics-url", default="http://127.0.0.1:8000/metrics")
     p.add_argument("--api-key", default="EMPTY")
     p.add_argument("--model", default="TinyLlama/TinyLlama-1.1B-Chat-v1.0")

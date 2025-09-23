@@ -20,8 +20,9 @@ dependencies = [
 ]
 
 [project.scripts]
-llm_bench = "llm_bench.__main__:main"
+llm-bench = "llm_bench.cli.runner:main" 
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["llm_bench"]
 exclude = ["runs", "old_versions"]

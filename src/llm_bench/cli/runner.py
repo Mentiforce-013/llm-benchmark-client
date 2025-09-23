@@ -1,30 +1,21 @@
 import asyncio, os
+from pathlib import Path
 import pandas as pd
 import numpy as np, time
-from .cli import build_parser, prepare_run
-from .workload import load_prompts
-from .client import VLLMClient
-from .telemetry import GPUPeakWatcher, MetricsPoller
-from .metrics import percentiles, per_bin_summary
-from .plots import build_throughput_latency_windows, generate_benchmark_plots
-from .reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
+from llm_bench.cli.parser import build_parser, prepare_run
+from llm_bench.core.workload import load_prompts
+from llm_bench.core.client import VLLMClient
+from llm_bench.telemetry.server import GPUPeakWatcher, MetricsPoller
+from llm_bench.analysis.metrics import percentiles, per_bin_summary
+from llm_bench.analysis.plots import build_throughput_latency_windows, generate_benchmark_plots
+from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
+from llm_bench.analysis.schema import artifact_paths
+from llm_bench.utils.tokens import count_tokens
+from llm_bench.version import SCHEMA_VERSION
+
 from .sweep import run_sweep
-import tiktoken
 
-SCHEMA_VERSION = "1.0.0"
-
-def _token_counter():
-    """
-    Creates and returns a token counting function using `tiktoken`.
-
-    No input.
-
-    Return (Callable[[str], int]): A function that takes a string and returns its token count based on "cl100k_base" encoding.
-    """
-    enc = tiktoken.get_encoding("cl100k_base")
-    return lambda s: len(enc.encode(s))
-
-async def poisson_request_stream(prompts, rate, client, max_tokens, count_tokens,
+async def poisson_request_stream(prompts, rate, client, max_tokens,
                                  horizon_s=None, request_budget=None):
     """
     Generates a stream of requests following a Poisson arrival process.
@@ -34,7 +25,6 @@ async def poisson_request_stream(prompts, rate, client, max_tokens, count_tokens
     rate (float): The average request arrival rate (λ requests/second).
     client (VLLMClient): The client instance used to send requests.
     max_tokens (int): The maximum number of tokens for completion in each request.
-    count_tokens (Callable[[str], int]): A function to count tokens in a prompt.
     horizon_s (Optional[int]): If provided and greater than 0, the stream stops after this many wall-clock seconds.
     request_budget (Optional[int]): If provided and greater than 0, the stream stops after sending this many requests.
 
@@ -72,18 +62,19 @@ async def _setup_run_components(args, ctx):
     Sets up prompts, client, semaphore, and token counter for a benchmark run.
     """
     prompts = load_prompts(
-        args.workload,
-        args.workload_file,
-        args.seed,
+        mode=args.workload,
+        workload_file=args.workload_file,
+        seed=args.seed,
         num_prompts=args.num_prompts,
         min_prompt_toks=args.min_prompt_toks,
         max_prompt_toks=args.max_prompt_toks,
-        dataset_split=args.dataset_split,
+        dataset_split=getattr(args, "dataset_split", None),
+        model=getattr(args, "model", None),
+        backend=getattr(args, "backend", None),
     )
     sem = asyncio.Semaphore(args.max_concurrent)
     client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id)
-    count_tokens = _token_counter()
-    return prompts, sem, client, count_tokens
+    return prompts, sem, client
 
 async def _start_telemetry_watchers(args):
     """
@@ -95,7 +86,7 @@ async def _start_telemetry_watchers(args):
     metrics_poller.start()
     return gpu_watcher, metrics_poller
 
-async def _execute_load_test(args, prompts, client, count_tokens):
+async def _execute_load_test(args, prompts, client):
     """
     Executes the load test based on the specified arrival mode (closed-loop or Poisson).
     """
@@ -112,7 +103,6 @@ async def _execute_load_test(args, prompts, client, count_tokens):
             rate=args.lambda_rps,
             client=client,
             max_tokens=args.max_tokens,
-            count_tokens=count_tokens,
             horizon_s=args.horizon_s if args.horizon_s > 0 else None,
             request_budget=args.request_budget if args.request_budget > 0 else None,
         ):
@@ -134,8 +124,9 @@ def _persist_request_data(ctx, results):
     """
     Persists individual request records to JSONL and CSV files.
     """
-    req_jsonl_path = os.path.join(ctx.outdir, "requests.jsonl")
-    write_jsonl(req_jsonl_path, [r.__dict__ for r in results])
+
+    paths = artifact_paths(Path(ctx.outdir))  # central names
+    write_jsonl(str(paths["requests_jsonl"]), [r.__dict__ for r in results])
 
     csv_cols = [
         "run_id", "request_id", "prompt_id", "prompt",
@@ -144,8 +135,8 @@ def _persist_request_data(ctx, results):
         "queue_s", "ttft_s", "tpot_ms", "service_s", "total_latency_s",
         "http_status", "finish_reason", "error_type", "error", "concurrency_at_arrival", "output",
     ]
-    req_csv_path = os.path.join(ctx.outdir, "requests.csv")
-    write_requests_csv(req_csv_path, [r.__dict__ for r in results], csv_cols)
+    
+    write_requests_csv(str(paths["requests_csv"]), [r.__dict__ for r in results], csv_cols)
 
 def _process_results_to_dataframes(results):
     """
@@ -166,7 +157,8 @@ def _calculate_throughput_latency_windows(df, args, ctx):
         cooldown_s=float(args.cooldown_s),
         min_points_per_bucket=5
     )
-    pairs_csv_path = os.path.join(ctx.outdir, "throughput_latency_timeseries.csv")
+    paths = artifact_paths(Path(ctx.outdir))
+    pairs_csv_path = str(paths["thr_lat_timeseries"])
     if not pairs.empty:
         pairs.to_csv(pairs_csv_path, index=False)
     return pairs
@@ -191,7 +183,7 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watche
     kv_agg = {}
     server_csv_path = None
     if server_df is not None and not server_df.empty:
-        server_csv_path = os.path.join(ctx.outdir, "server_metrics_timeseries.csv")
+        server_csv_path = str(artifact_paths(Path(ctx.outdir))["server_metrics"])
         server_df.to_csv(server_csv_path, index=False)
         for k in server_df.columns:
             if k == "t": continue
@@ -253,14 +245,14 @@ def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggre
         "kv_metrics_present": sorted(list(summary_aggregates["kv_agg"].keys())),
         "kv_metrics_aggregates": summary_aggregates["kv_agg"],
         "server_metrics_csv": summary_aggregates["server_csv_path"],
-        "requests_jsonl": os.path.join(ctx.outdir, "requests.jsonl"), # Path determined earlier
-        "requests_csv": os.path.join(ctx.outdir, "requests.csv"), # Path determined earlier
+        "requests_jsonl": str(artifact_paths(Path(ctx.outdir))["requests_jsonl"]),
+        "requests_csv": str(artifact_paths(Path(ctx.outdir))["requests_csv"]),
         "per_bin_csv": summary_aggregates["per_bin_path"] if not per_bin.empty else None,
     }
 
-    write_json(os.path.join(ctx.outdir, "summary.json"), summary)
+    write_json(str(artifact_paths(Path(ctx.outdir))["summary_json"]), summary)
     write_markdown_summary(
-        os.path.join(ctx.outdir, "summary.md"),
+        str(artifact_paths(Path(ctx.outdir))["summary_md"]),
         summary,
         per_bin if not per_bin.empty else pd.DataFrame(),
         have_plots=not args.no_plots
@@ -286,12 +278,12 @@ async def _run(ctx):
     11. Writes final JSON and Markdown summary reports.
     """
     args = ctx.args
-    prompts, sem, client, count_tokens = await _setup_run_components(args, ctx)
+    prompts, sem, client = await _setup_run_components(args, ctx)
 
     gpu_watcher, metrics_poller = await _start_telemetry_watchers(args)
 
     try:
-        results, wall_start, wall_end = await _execute_load_test(args, prompts, client, count_tokens)
+        results, wall_start, wall_end = await _execute_load_test(args, prompts, client)
         server_df = await _stop_telemetry_watchers(gpu_watcher, metrics_poller)
     finally:
         await client.aclose()
