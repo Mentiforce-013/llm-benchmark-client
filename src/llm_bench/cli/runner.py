@@ -11,51 +11,10 @@ from llm_bench.analysis.plots import build_throughput_latency_windows, generate_
 from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
 from llm_bench.analysis.schema import artifact_paths
 from llm_bench.utils.tokens import count_tokens
+from llm_bench.core.scheduler import poisson_item_stream, naive_batch_scheduler, BatchMeta, closed_loop_tasks
 from llm_bench.version import SCHEMA_VERSION
 
 from .sweep import run_sweep
-
-async def poisson_request_stream(prompts, rate, client, max_tokens,
-                                 horizon_s=None, request_budget=None):
-    """
-    Generates a stream of requests following a Poisson arrival process.
-    It yields asyncio tasks for sending requests, respecting an average arrival rate and optional stop conditions.
-
-    prompts (List[str]): A list of prompt strings to be used for requests.
-    rate (float): The average request arrival rate (λ requests/second).
-    client (VLLMClient): The client instance used to send requests.
-    max_tokens (int): The maximum number of tokens for completion in each request.
-    horizon_s (Optional[int]): If provided and greater than 0, the stream stops after this many wall-clock seconds.
-    request_budget (Optional[int]): If provided and greater than 0, the stream stops after sending this many requests.
-
-    Yield (asyncio.Task): An asyncio task representing a single request to the LLM.
-    """
-    start = time.perf_counter()
-    count = 0
-    pid = 0
-    n_prompts = len(prompts)
-
-    while True:
-        # stop conditions
-        if horizon_s and (time.perf_counter() - start) >= horizon_s:
-            break
-        if request_budget and count >= request_budget:
-            break
-
-        # exponential inter-arrival sleep
-        inter_arrival = np.random.exponential(scale=1.0 / rate)
-        await asyncio.sleep(inter_arrival)
-
-        # choose prompt (round-robin here, could randomize instead)
-        p = prompts[pid % n_prompts]
-
-        # schedule a request
-        task = asyncio.create_task(client.send(p, pid, max_tokens, count_tokens))
-        yield task
-
-        # increment counters
-        pid += 1
-        count += 1
 
 async def _setup_run_components(args, ctx):
     """
@@ -94,21 +53,53 @@ async def _execute_load_test(args, prompts, client):
     wall_start = pd.Timestamp.utcnow().timestamp()
 
     if args.arrival == "closed":
-        for pid, p in enumerate(prompts):
-            for _ in range(args.iterations):
-                tasks.append(client.send(p, pid, args.max_tokens, count_tokens))
-    elif args.arrival == "poisson":
-        async for task in poisson_request_stream(
-            prompts,
-            rate=args.lambda_rps,
+        async for task in closed_loop_tasks(
+            prompts=prompts,
+            iterations=args.iterations,
             client=client,
             max_tokens=args.max_tokens,
-            horizon_s=args.horizon_s if args.horizon_s > 0 else None,
-            request_budget=args.request_budget if args.request_budget > 0 else None,
+            tokens_counter=count_tokens,
         ):
             tasks.append(task)
+    elif args.arrival == "poisson":
+        # async for task in poisson_request_stream(
+        #     prompts,
+        #     rate=args.lambda_rps,
+        #     client=client,
+        #     max_tokens=args.max_tokens,
+        #     tokens_counter=count_tokens, # TODO count_tokens shouldn't be passed through but we're rushing
+        #     horizon_s=args.horizon_s if args.horizon_s > 0 else None,
+        #     request_budget=args.request_budget if args.request_budget > 0 else None,
+        # ):
+        #     tasks.append(task)
+        item_iter = poisson_item_stream(
+        prompts,
+        rate=args.lambda_rps,
+        horizon_s=args.horizon_s if args.horizon_s > 0 else None,
+        request_budget=args.request_budget if args.request_budget > 0 else None,
+        )
+
+        if args.batch_size > 1:
+            async for meta, items in naive_batch_scheduler(item_iter, args.batch_size, args.max_wait_ms):
+                # create tasks for each item in the batch
+                for p, pid in items:
+                    t = asyncio.create_task(client.send(p, pid, args.max_tokens, count_tokens))
+                    # attach simple tuple with metadata for later stamping; or track in a dict by pid if you prefer
+                    t._batch_meta = meta  # Python attribute injection is fine in our harness
+                    tasks.append(t)
+        else:
+            async for p, pid in item_iter:
+                tasks.append(asyncio.create_task(client.send(p, pid, args.max_tokens, count_tokens)))
     
     results = await asyncio.gather(*tasks)
+
+    for rec, task in zip(results, tasks):
+        meta = getattr(task, "_batch_meta", None)
+        if meta:
+            rec.batch_id = meta.batch_id
+            rec.batch_size = meta.batch_size
+            rec.flush_reason = meta.flush_reason
+
     wall_end = pd.Timestamp.utcnow().timestamp()
     return results, wall_start, wall_end
 
@@ -133,7 +124,7 @@ def _persist_request_data(ctx, results):
         "prompt_tokens", "completion_tokens", "total_tokens",
         "arrival_ts", "enqueue_ts", "first_token_ts", "last_token_ts", "completion_ts",
         "queue_s", "ttft_s", "tpot_ms", "service_s", "total_latency_s",
-        "http_status", "finish_reason", "error_type", "error", "concurrency_at_arrival", "output",
+        "http_status", "finish_reason", "error_type", "error", "concurrency_at_arrival", "output", "batch_id", "batch_size", "flush_reason",
     ]
     
     write_requests_csv(str(paths["requests_csv"]), [r.__dict__ for r in results], csv_cols)

@@ -35,3 +35,7 @@ class RequestRecord:
     error_type: Optional[str] = None
     error: Optional[str] = None
     concurrency_at_arrival: Optional[int] = None
+    # batch
+    batch_id: Optional[int] = None
+    batch_size: Optional[int] = None
+    flush_reason: Optional[str] = None
