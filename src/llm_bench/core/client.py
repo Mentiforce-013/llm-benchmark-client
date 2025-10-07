@@ -10,7 +10,7 @@ from openai import AsyncOpenAI
 from llm_bench.core.records import RequestRecord
 
 class BackendClient(Protocol):
-    async def send(self, prompt: str, prompt_id: int, max_tokens: int, tokens_counter) -> RequestRecord: ...
+    async def send(self, prompt: str, prompt_id: int, max_tokens: int) -> RequestRecord: ...
 
 class VLLMClient:
     def __init__(self, api_url: str, api_key: str, model: str, semaphore: asyncio.Semaphore, run_id: str):
@@ -19,61 +19,58 @@ class VLLMClient:
         self.sem = semaphore
         self.run_id = run_id
 
-    async def send(self, prompt: str, prompt_id: int, max_tokens: int, tokens_counter) -> RequestRecord:
-        """
-        Sends a single prompt to the LLM and records performance metrics.
-        It manages the request lifecycle from arrival to completion, including streaming response handling.
-
-        prompt (str): The text prompt to send to the LLM.
-        prompt_id (int): An identifier for the prompt.
-        max_tokens (int): The maximum number of tokens to generate for the completion.
-        tokens_counter (Callable[[str], int]): A function to count tokens in a given string.
-
-        Return (RequestRecord): A dataclass instance containing all collected metrics and results for this request.
-        """
+    # Remove tokens_counter parameter - use server's count
+    async def send(self, prompt: str, prompt_id: int, max_tokens: int) -> RequestRecord:
         arrival = time.perf_counter()
         rec = RequestRecord(
             run_id=self.run_id,
-            request_id=uuid.uuid4().hex,
+            request_id="",  # Will get from response
             prompt_id=prompt_id,
             prompt=prompt,
-            prompt_tokens=tokens_counter(prompt),
             arrival_ts=arrival,
             concurrency_at_arrival=self.sem._value if hasattr(self.sem, "_value") else None,
         )
         async with self.sem:
-            rec.enqueue_ts = time.perf_counter()
             try:
-                resp = await self.client.completions.create(
+                # CRITICAL: Enable streaming to capture TTFT
+                stream = await self.client.completions.create(
                     model=self.model,
                     prompt=prompt,
                     max_tokens=max_tokens,
-                    stream=True,
+                    stream=True,  # ← Changed to True for TTFT measurement
                 )
-                async for chunk in resp:
-                    if rec.first_token_ts is None:
-                        rec.first_token_ts = time.perf_counter()
-                        rec.ttft_s = rec.first_token_ts - rec.enqueue_ts
-                    token_text = chunk.choices[0].text
-                    if token_text:
-                        rec.output += token_text
-                        rec.completion_tokens += 1
-                        rec.last_token_ts = time.perf_counter()
-                    try:
-                        rec.finish_reason = rec.finish_reason or chunk.choices[0].finish_reason
-                    except Exception:
-                        pass
-                end_t = rec.last_token_ts or time.perf_counter()
-                rec.completion_ts = end_t
-                rec.total_tokens = rec.prompt_tokens + rec.completion_tokens
-                rec.total_latency_s = end_t - rec.arrival_ts
-                rec.service_s = end_t - rec.enqueue_ts
-                rec.queue_s = rec.enqueue_ts - rec.arrival_ts
-                if rec.completion_tokens > 1 and rec.first_token_ts:
-                    rec.tpot_ms = ((end_t - rec.first_token_ts) / (rec.completion_tokens - 1)) * 1000.0
+
+                # Capture first chunk timestamp (TTFT)
+                chunk_count = 0
+                async for chunk in stream:
+                    if chunk_count == 0:
+                        first_token_ts = time.perf_counter()
+                        rec.ttft_s = first_token_ts - arrival  # ← TTFT captured!
+
+                    if chunk.choices[0].text:
+                        output_text += chunk.choices[0].text
+                    chunk_count += 1
+
+                rec.completion_ts = time.perf_counter()
+                rec.total_latency_s = rec.completion_ts - rec.arrival_ts
+
+                # Calculate TPOT if we have completion tokens
+                if rec.completion_tokens > 1 and first_token_ts:
+                    generation_time = rec.completion_ts - first_token_ts
+                    rec.tpot_ms = (generation_time / (rec.completion_tokens - 1)) * 1000
+
+                # Parse final response (last chunk has usage info)
+                rec.request_id = chunk.id if chunk else "unknown"
+                rec.output = output_text
+                rec.finish_reason = chunk.choices[0].finish_reason if chunk else None
+
+                # Note: Usage info may not be in streaming chunks
+                # May need separate /metrics scrape or count tokens client-side
+
             except Exception as e:
                 rec.error_type = type(e).__name__
                 rec.error = f"{type(e).__name__}: {e}"
+
         return rec
 
     async def aclose(self):

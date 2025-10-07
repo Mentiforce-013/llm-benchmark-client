@@ -10,6 +10,13 @@ __pycache__/
 *.manifest
 *.spec
 
+# Cursor
+.cursor/
+.cursorignore
+.cursorindexingignore
+.aider*
+aider.exe
+
 # Virtual environments
 .venv/
 venv/

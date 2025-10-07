@@ -38,7 +38,7 @@ async def _setup_run_components(args, ctx):
 async def _start_telemetry_watchers(args):
     """
     Initializes and starts server metrics watcher.
-    
+
     Note: GPU metrics are now obtained by scraping the server's /metrics endpoint,
     not via direct hardware access. This decouples the client from server hardware.
     """
@@ -63,16 +63,7 @@ async def _execute_load_test(args, prompts, client):
         ):
             tasks.append(task)
     elif args.arrival == "poisson":
-        # async for task in poisson_request_stream(
-        #     prompts,
-        #     rate=args.lambda_rps,
-        #     client=client,
-        #     max_tokens=args.max_tokens,
-        #     tokens_counter=count_tokens, # TODO count_tokens shouldn't be passed through but we're rushing
-        #     horizon_s=args.horizon_s if args.horizon_s > 0 else None,
-        #     request_budget=args.request_budget if args.request_budget > 0 else None,
-        # ):
-        #     tasks.append(task)
+
         item_iter = poisson_item_stream(
         prompts,
         rate=args.lambda_rps,
@@ -93,7 +84,7 @@ async def _execute_load_test(args, prompts, client):
 async def _stop_telemetry_watchers(metrics_poller):
     """
     Stops server metrics watcher and retrieves server metrics data.
-    
+
     GPU metrics are included in server_df (scraped from server's /metrics endpoint).
     """
     server_df = metrics_poller.stop_to_df()
@@ -146,7 +137,7 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
     """
     Computes overall aggregate metrics, including throughput, latency percentiles,
     and server/GPU metrics.
-    
+
     GPU metrics are now extracted from server_df (scraped via /metrics endpoint)
     rather than direct hardware access.
     """
@@ -164,12 +155,12 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
 
     kv_agg = {}
     server_csv_path = None
-    
+
     # Extract GPU stats from server metrics (via HTTP scraping, not direct hardware access)
     gpu_util_mean = None
     gpu_util_max = None
     gpu_peak_mb = None
-    
+
     if server_df is not None and not server_df.empty:
         server_csv_path = str(artifact_paths(Path(ctx.outdir))["server_metrics"])
         server_df.to_csv(server_csv_path, index=False)
@@ -178,14 +169,14 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
             s = server_df[k].dropna()
             if len(s) == 0: continue
             kv_agg[k] = {"mean": float(s.mean()), "max": float(s.max())}
-        
+
         # Extract GPU metrics from server_df (if available)
         if 'gpu_utilization_percent' in server_df.columns:
             util_series = server_df['gpu_utilization_percent'].dropna()
             if len(util_series) > 0:
                 gpu_util_mean = float(util_series.mean())
                 gpu_util_max = float(util_series.max())
-        
+
         if 'gpu_memory_allocated_mb' in server_df.columns:
             mem_series = server_df['gpu_memory_allocated_mb'].dropna()
             if len(mem_series) > 0:
