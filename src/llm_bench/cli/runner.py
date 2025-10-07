@@ -5,7 +5,7 @@ import numpy as np, time
 from llm_bench.cli.parser import build_parser, prepare_run
 from llm_bench.core.workload import load_prompts
 from llm_bench.core.client import VLLMClient
-from llm_bench.telemetry.server import GPUPeakWatcher, MetricsPoller
+from llm_bench.telemetry.server import MetricsPoller
 from llm_bench.analysis.metrics import percentiles, per_bin_summary
 from llm_bench.analysis.plots import build_throughput_latency_windows, generate_benchmark_plots
 from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
@@ -37,13 +37,14 @@ async def _setup_run_components(args, ctx):
 
 async def _start_telemetry_watchers(args):
     """
-    Initializes and starts GPU and server metrics watchers.
+    Initializes and starts server metrics watcher.
+    
+    Note: GPU metrics are now obtained by scraping the server's /metrics endpoint,
+    not via direct hardware access. This decouples the client from server hardware.
     """
-    gpu_watcher = GPUPeakWatcher(args.gpu_index, args.poll_interval)
-    gpu_watcher.start()
     metrics_poller = MetricsPoller(args.metrics_url, args.metrics_interval)
     metrics_poller.start()
-    return gpu_watcher, metrics_poller
+    return metrics_poller
 
 async def _execute_load_test(args, prompts, client):
     """
@@ -83,17 +84,18 @@ async def _execute_load_test(args, prompts, client):
         async for p, pid in item_iter:
             task = asyncio.create_task(client.send(p, pid, args.max_tokens, count_tokens))
             tasks.append(task)
-    
+
     results = await asyncio.gather(*tasks)
 
     wall_end = pd.Timestamp.utcnow().timestamp()
     return results, wall_start, wall_end
 
-async def _stop_telemetry_watchers(gpu_watcher, metrics_poller):
+async def _stop_telemetry_watchers(metrics_poller):
     """
-    Stops GPU and server metrics watchers and retrieves server metrics data.
+    Stops server metrics watcher and retrieves server metrics data.
+    
+    GPU metrics are included in server_df (scraped from server's /metrics endpoint).
     """
-    gpu_watcher.stop()
     server_df = metrics_poller.stop_to_df()
     return server_df
 
@@ -112,7 +114,7 @@ def _persist_request_data(ctx, results):
         "queue_s", "ttft_s", "tpot_ms", "service_s", "total_latency_s",
         "http_status", "finish_reason", "error_type", "error", "concurrency_at_arrival", "output",
     ]
-    
+
     write_requests_csv(str(paths["requests_csv"]), [r.__dict__ for r in results], csv_cols)
 
 def _process_results_to_dataframes(results):
@@ -140,10 +142,13 @@ def _calculate_throughput_latency_windows(df, args, ctx):
         pairs.to_csv(pairs_csv_path, index=False)
     return pairs
 
-def _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watcher, ctx):
+def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
     """
     Computes overall aggregate metrics, including throughput, latency percentiles,
     and server/GPU metrics.
+    
+    GPU metrics are now extracted from server_df (scraped via /metrics endpoint)
+    rather than direct hardware access.
     """
     total_req = len(results)
     ok_req = len(df)
@@ -159,6 +164,12 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watche
 
     kv_agg = {}
     server_csv_path = None
+    
+    # Extract GPU stats from server metrics (via HTTP scraping, not direct hardware access)
+    gpu_util_mean = None
+    gpu_util_max = None
+    gpu_peak_mb = None
+    
     if server_df is not None and not server_df.empty:
         server_csv_path = str(artifact_paths(Path(ctx.outdir))["server_metrics"])
         server_df.to_csv(server_csv_path, index=False)
@@ -167,8 +178,18 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watche
             s = server_df[k].dropna()
             if len(s) == 0: continue
             kv_agg[k] = {"mean": float(s.mean()), "max": float(s.max())}
-
-    gpu_util_mean, gpu_util_max = gpu_watcher.util_mean_max
+        
+        # Extract GPU metrics from server_df (if available)
+        if 'gpu_utilization_percent' in server_df.columns:
+            util_series = server_df['gpu_utilization_percent'].dropna()
+            if len(util_series) > 0:
+                gpu_util_mean = float(util_series.mean())
+                gpu_util_max = float(util_series.max())
+        
+        if 'gpu_memory_allocated_mb' in server_df.columns:
+            mem_series = server_df['gpu_memory_allocated_mb'].dropna()
+            if len(mem_series) > 0:
+                gpu_peak_mb = float(mem_series.max())
 
     return {
         "total_req": total_req, "ok_req": ok_req, "total_completion_tokens": total_completion_tokens,
@@ -176,7 +197,7 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watche
         "ttft": ttft, "tpot": tpot, "lat": lat, "queue": queue, "service": service,
         "kv_agg": kv_agg, "server_csv_path": server_csv_path,
         "gpu_util_mean": gpu_util_mean, "gpu_util_max": gpu_util_max,
-        "gpu_peak_mb": gpu_watcher.peak_mb
+        "gpu_peak_mb": gpu_peak_mb
     }
 
 def _generate_per_bin_summary(df, ctx):
@@ -257,11 +278,11 @@ async def _run(ctx):
     args = ctx.args
     prompts, sem, client = await _setup_run_components(args, ctx)
 
-    gpu_watcher, metrics_poller = await _start_telemetry_watchers(args)
+    metrics_poller = await _start_telemetry_watchers(args)
 
     try:
         results, wall_start, wall_end = await _execute_load_test(args, prompts, client)
-        server_df = await _stop_telemetry_watchers(gpu_watcher, metrics_poller)
+        server_df = await _stop_telemetry_watchers(metrics_poller)
     finally:
         await client.aclose()
 
@@ -272,7 +293,7 @@ async def _run(ctx):
 
     # Compute aggregates and per-bin summaries
     wall_seconds = wall_end - wall_start
-    summary_aggregates = _compute_summary_aggregates(results, df, wall_seconds, server_df, gpu_watcher, ctx)
+    summary_aggregates = _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx)
     per_bin, per_bin_path = _generate_per_bin_summary(df, ctx)
     summary_aggregates["per_bin_path"] = per_bin_path # Store for final summary
 

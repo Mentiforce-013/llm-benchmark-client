@@ -22,8 +22,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-concurrent", type=int, default=32)
     p.add_argument("--max-tokens", type=int, default=128)
     p.add_argument("--outdir", default=None)
-    p.add_argument("--gpu-index", type=int, default=0)
-    p.add_argument("--poll-interval", type=float, default=0.2)
     p.add_argument("--metrics-interval", type=float, default=0.5)
     p.add_argument("--workload", choices=["short","long","mixed","demo","file","wikitext","lambada"], default="demo")
     p.add_argument("--workload-file", default=None, help="Path to a newline-delimited prompts file if --workload file")
