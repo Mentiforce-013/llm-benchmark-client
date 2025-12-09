@@ -18,7 +18,7 @@ import numpy as np, time
 from llm_bench.cli.parser import build_parser, prepare_run
 from llm_bench.loadgen.workload import load_prompts
 from llm_bench.loadgen.client import VLLMClient
-from llm_bench.telemetry.server import MetricsPoller
+from llm_bench.telemetry.poller import MetricsPoller
 from llm_bench.analysis.metrics import percentiles, per_bin_summary
 from llm_bench.analysis.plots import build_throughput_latency_windows, generate_benchmark_plots
 from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary

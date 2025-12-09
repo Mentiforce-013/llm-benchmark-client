@@ -35,7 +35,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lambda-rps", type=float, default=5.0)
     p.add_argument("--horizon-s", type=int, default=60)
     p.add_argument("--request-budget", type=int, default=0)
-    p.add_argument("--queue-size", type=int, default=0)
     p.add_argument("--warmup-s", type=int, default=0)
     p.add_argument("--cooldown-s", type=int, default=0)
     p.add_argument("--retry-attempts", type=int, default=1)

@@ -1,3 +1,10 @@
+"""
+Client-side telemetry poller.
+
+Scrapes a remote server's /metrics endpoint and parses Prometheus text
+into a pandas DataFrame. This module does NOT run any server code.
+"""
+
 import time, csv, threading
 from dataclasses import dataclass
 from typing import Optional, Dict, List
