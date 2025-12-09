@@ -2,11 +2,36 @@
 
 This project provides a comprehensive benchmarking tool for Large Language Models (LLMs), primarily designed to assess the performance of vLLM-based inference servers under various load conditions. It simulates diverse request patterns, collects detailed performance metrics, and generates rich reports and visualizations.
 
+## Client Semantics
+
+This repository is a **client-side load generator and analysis harness**.
+
+- It generates request arrivals (closed-loop or Poisson).
+- It sends those requests to a remote LLM server via HTTP.
+- It records client-side timestamps and derives client-side latencies (TTFT, TPOT, total latency).
+- It scrapes server `/metrics` for GPU + KV-cache telemetry and server-side metrics (queue time, service time).
+- It aggregates results into CSV/JSON/plots for offline analysis.
+
+It does **not**:
+- Implement server-side batching or scheduling.
+- Derive server-side metrics (queue time, service time) from client-side observations.
+
+Client-side metrics (from RequestRecord):
+- `sent_ts`: when the client sends the request
+- `first_token_ts`: when the first token arrives (for TTFT calculation)
+- `completion_ts`: when the response completes (for total latency calculation)
+- `ttft_s`: time-to-first-token (derived: first_token_ts - sent_ts)
+- `total_latency_s`: end-to-end latency (derived: completion_ts - sent_ts)
+- `tpot_s`: time per output token (derived from generation time and token count)
+
+Server-side metrics (from Prometheus scraping):
+- Queue time, service time, GPU metrics, KV-cache metrics
+
 ## Key Features
 
 *   **Flexible Workloads**: Supports a variety of prompt sources including predefined demo prompts, short/long/mixed synthetic prompts, file-based prompts, and prompts sampled from open datasets like WikiText and LAMBADA.
 *   **Load Generation**: Implements both closed-loop (fixed iterations per prompt) and open-loop (Poisson arrival process) request generation strategies to simulate different traffic patterns.
-*   **Detailed Performance Metrics**: Automatically collects critical metrics for each request, such as Time to First Token (TTFT), Time per Output Token (TPOT), total end-to-end latency, queuing time, and service time.
+*   **Detailed Performance Metrics**: Automatically collects critical client-side metrics for each request, such as Time to First Token (TTFT), Time per Output Token (TPOT), and total end-to-end latency. Server-side metrics (queuing time, service time) are available via Prometheus scraping.
 *   **System Telemetry**: Integrates with `pynvml` for real-time GPU monitoring (peak memory usage, utilization) and scrapes Prometheus-style endpoints for vLLM server-specific metrics (e.g., KV cache usage ratio).
 *   **Comprehensive Reporting**: Generates raw request logs in JSONL and CSV formats, aggregated summary reports in JSON and Markdown, and per-prompt-length bin summaries.
 *   **Advanced Visualization**: Produces a suite of plots including latency vs. prompt length, Cumulative Distribution Functions (CDFs) for TTFT and total latency, server metrics time-series, throughput vs. latency scatter plots, and capacity curves for sweep experiments.
@@ -14,15 +39,18 @@ This project provides a comprehensive benchmarking tool for Large Language Model
 
 ## Project Structure
 
-*   `llm_bench/client.py`: Defines the `RequestRecord` dataclass for storing per-request metrics and the `VLLMClient` responsible for sending requests to the LLM API and streaming responses.
-*   `llm_bench/cli.py`: Handles command-line argument parsing and the initialization of `RunContext` for each benchmark execution.
-*   `llm_bench/metrics.py`: Contains utility functions for calculating statistical percentiles and summarizing performance metrics by prompt token length bins.
-*   `llm_bench/plots.py`: Implements all plotting functions to visualize benchmark results and system telemetry.
-*   `llm_bench/reports.py`: Provides functions for writing various types of reports, including JSON, JSONL, CSV, and Markdown summaries.
-*   `llm_bench/runner.py`: The main orchestration logic for a single benchmark run, managing workload generation, client interactions, metric collection, and report generation.
-*   `llm_bench/sweep.py`: Manages the execution of multiple benchmark runs as part of a sweep, aggregating results across different load parameters.
-*   `llm_bench/telemetry.py`: Contains classes (`GPUPeakWatcher`, `MetricsPoller`) for monitoring GPU statistics and scraping server-side Prometheus metrics.
-*   `llm_bench/workload.py`: Responsible for loading and generating prompts based on specified modes (e.g., "demo", "wikitext", "file").
+*   `llm_bench/loadgen/records.py`: Defines the `RequestRecord` dataclass for storing per-request metrics with OpenAI-style usage and timing semantics.
+*   `llm_bench/loadgen/client.py`: Contains `VLLMClient` responsible for sending requests to the LLM API and streaming responses, recording client-side timestamps.
+*   `llm_bench/loadgen/workload.py`: Responsible for loading and generating prompts based on specified modes (e.g., "demo", "wikitext", "file").
+*   `llm_bench/loadgen/arrival_patterns.py`: Implements arrival pattern generators (closed-loop, Poisson) for load testing.
+*   `llm_bench/cli/parser.py`: Handles command-line argument parsing and the initialization of `RunContext` for each benchmark execution.
+*   `llm_bench/cli/runner.py`: The main orchestration logic for a single benchmark run, managing workload generation, client interactions, metric collection, and report generation.
+*   `llm_bench/cli/sweep.py`: Manages the execution of multiple benchmark runs as part of a sweep, aggregating results across different load parameters.
+*   `llm_bench/analysis/metrics.py`: Contains utility functions for calculating statistical percentiles and summarizing performance metrics by prompt token length bins.
+*   `llm_bench/analysis/plots.py`: Implements all plotting functions to visualize benchmark results and system telemetry.
+*   `llm_bench/analysis/reports.py`: Provides functions for writing various types of reports, including JSON, JSONL, CSV, and Markdown summaries.
+*   `llm_bench/analysis/schema.py`: Defines canonical request schema (`REQUESTS_COLUMNS`) and artifact naming conventions.
+*   `llm_bench/telemetry/poller.py`: Contains `MetricsPoller` class for scraping server-side Prometheus metrics.
 
 ## How to Run
 

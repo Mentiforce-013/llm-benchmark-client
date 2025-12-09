@@ -1,3 +1,7 @@
+"""
+Sweep orchestrator for running multiple benchmark runs across different request rates.
+"""
+
 import asyncio, os, json, pandas as pd
 
 # from llm_bench.cli.runner import _run
@@ -7,7 +11,7 @@ from llm_bench.analysis.plots import plot_capacity_curve
 
 def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
     """
-    Orchestrates a series of benchmark runs (a "sweep") across different request rates (lambdas).
+    Orchestrates a series of benchmark runs (a loadgen "sweep") across different request rates (lambdas).
     It runs multiple repetitions for each lambda, collects summaries, aggregates results,
     and generates a capacity curve plot.
 
@@ -52,9 +56,9 @@ def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
                     "repeat": r,
                     "throughput_req_per_s": summary["throughput_req_per_s"],
                     "throughput_tok_per_s": summary["throughput_tok_per_s"],
-                    "lat_p50": summary["latency"]["total_s"]["p50"],
-                    "lat_p95": summary["latency"]["total_s"]["p95"],
-                    "lat_p99": summary["latency"]["total_s"]["p99"],
+                    "lat_p50": summary["client_request_metrics"]["total_latency_s"]["p50"],
+                    "lat_p95": summary["client_request_metrics"]["total_latency_s"]["p95"],
+                    "lat_p99": summary["client_request_metrics"]["total_latency_s"]["p99"],
                 })
 
         return pd.DataFrame(rows)
