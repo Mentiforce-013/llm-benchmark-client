@@ -80,11 +80,13 @@ def write_markdown_summary(path: str, summary: Dict, per_bin: pd.DataFrame, have
     if summary.get("gpu_util_mean_pct") is not None:
         lines.append(f"- GPU util: mean={summary['gpu_util_mean_pct']:.1f}% max={summary['gpu_util_max_pct']:.1f}%")
     lines.append("")
-    lines.append(f"**Queue wait (s):** {fmt4(summary['latency']['queue_s'])}")
-    lines.append(f"**Service time (s):** {fmt4(summary['latency']['service_s'])}")
-    lines.append(f"**TTFT (s):** {fmt4(summary['latency']['ttft_s'])}")
-    lines.append(f"**TPOT (ms):** {fmt4(summary['latency']['tpot_ms'])}")
-    lines.append(f"**Total latency (s):** {fmt4(summary['latency']['total_s'])}")
+    lines.append("## Client Request Metrics (from RequestRecord)")
+    lines.append(f"**TTFT (s):** {fmt4(summary['client_request_metrics']['ttft_s'])}")
+    lines.append(f"**TPOT (s):** {fmt4(summary['client_request_metrics']['tpot_s'])}")
+    lines.append(f"**Total latency (s):** {fmt4(summary['client_request_metrics']['total_latency_s'])}")
+    lines.append("")
+    lines.append("## Server Metrics (from Prometheus scraping)")
+    lines.append("Note: queue_s and service_s are server-side metrics available via server metrics CSV.")
     if summary.get("kv_metrics_present"):
         lines.append("\n## KV-cache (from `/metrics`) — mean / peak")
         for k, v in sorted(summary["kv_metrics_aggregates"].items()):

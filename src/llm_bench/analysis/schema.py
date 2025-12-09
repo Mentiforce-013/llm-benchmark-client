@@ -1,11 +1,13 @@
 """
-Canonical schemas and artifact naming for llm_bench.
+Artifact naming and canonical request schema.
 
-Other modules must import from here instead of hard-coding:
-  - column orders for CSVs
-  - JSON/Markdown file names
-  - plot image names / directories
+NOTE:
+- ARTIFACTS.* and artifact_paths() are authoritative for filenames.
+- REQUESTS_COLUMNS describes the persisted view of RequestRecord.
+  The client persists requests according to llm_bench.loadgen.records.RequestRecord
+  and cli.runner._persist_request_data.
 """
+
 
 from __future__ import annotations
 from dataclasses import dataclass
@@ -18,38 +20,46 @@ from llm_bench.version import SCHEMA_VERSION
 # Requests table (CSV/JSONL)
 # -----------------------------
 
-# Minimal, stable columns. Append only; never reorder.
-# (Downstream code can safely add optional columns, but these should always exist.)
+# Canonical columns aligned with RequestRecord schema.
+# This reflects the persisted view of RequestRecord fields.
+# Note: RequestRecord.csv_columns() is the authoritative source for CSV column order.
+# This constant is kept for backward compatibility and documentation purposes.
 REQUESTS_COLUMNS: Final[Sequence[str]] = (
     # Identity / context
-    "run_id",
     "request_id",
-    "backend",          # e.g., "vllm", "hf"
     "model",
-    # Workload context
-    "prompt",           # raw prompt (or truncated)
-    "prompt_toks",      # input token count
-    "gen_tokens",       # output token count
-    # Timing (seconds)
-    "ttft_s",           # time-to-first-token
-    "tpot_s",           # time-per-output-token (avg or p50 per req)
-    "queue_s",          # queuing time before service
-    "service_s",        # service compute time
-    "total_s",          # total end-to-end latency
-    # Arrival / batching (Phase 3+)
-    "batch_id",         # nullable
-    "batch_size",       # nullable
-    "flush_reason",     # nullable: "size" | "timeout" | None
-    # Status / errors
-    "status",           # "ok" | "error"
-    "error",            # nullable message
-    # Timestamps (ISO8601)
-    "start_ts",
-    "end_ts",
+    "run_id",
+    "prompt_id",
+    # Workload
+    "prompt",
+    # Token usage (OpenAI-style)
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    # Timestamps (client-side, seconds since epoch)
+    "sent_ts",
+    "first_token_ts",
+    "completion_ts",
+    # Derived latency metrics (seconds)
+    "ttft_s",
+    "total_latency_s",
+    "tpot_s",
+    # Results
+    "output",
+    "error",
+    # Optional metadata (not part of canonical schema but kept for compatibility)
+    "http_status",
+    "finish_reason",
+    "error_type",
+    "concurrency_at_arrival",
 )
 
-# Optional columns commonly produced (present if available)
+# Optional columns that may be present in server metrics (not part of RequestRecord)
 OPTIONAL_REQUESTS_COLUMNS: Final[Sequence[str]] = (
+    # Server-side metrics (from Prometheus scraping, not RequestRecord)
+    "queue_s",          # queuing time before service (server metric)
+    "service_s",        # service compute time (server metric)
+    # Other optional fields
     "concurrency",      # instantaneous in-flight at send-time
     "server_node",      # server identity (if known)
 )

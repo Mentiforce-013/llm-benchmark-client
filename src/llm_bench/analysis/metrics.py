@@ -27,7 +27,7 @@ def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
     Summarizes benchmark metrics by prompt token length bins.
     It categorizes requests into predefined bins based on prompt token count and calculates aggregate statistics for each bin.
 
-    df (pd.DataFrame): DataFrame containing per-request metrics, including 'prompt_tokens', 'ttft_s', 'tpot_ms', 'total_latency_s', and 'completion_tokens'.
+    df (pd.DataFrame): DataFrame containing per-request metrics, including 'prompt_tokens', 'ttft_s', 'tpot_s', 'total_latency_s', and 'completion_tokens'.
 
     Return (pd.DataFrame): A DataFrame showing aggregated metrics (count, mean prompt tokens, mean TTFT, mean TPOT, mean latency, sum completion tokens) for each prompt length bin. Returns an empty DataFrame if the input is empty.
     """
@@ -43,7 +43,7 @@ def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
               n=("prompt_len_bin","count"),
               prompt_tokens_mean=("prompt_tokens","mean"),
               ttft_s_mean=("ttft_s","mean"),
-              tpot_ms_mean=("tpot_ms","mean"),
+              tpot_s_mean=("tpot_s","mean"),
               latency_s_mean=("total_latency_s","mean"),
               completion_tokens_sum=("completion_tokens","sum"),
           )

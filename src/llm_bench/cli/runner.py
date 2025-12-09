@@ -1,17 +1,32 @@
+"""
+Entry point for the client-side load generator.
+
+This module wires together:
+- workload loading
+- arrival patterns
+- client HTTP sending
+- telemetry polling
+- analysis and reporting
+
+It does NOT implement server-side batching or scheduling.
+"""
+
 import asyncio, os
 from pathlib import Path
 import pandas as pd
 import numpy as np, time
 from llm_bench.cli.parser import build_parser, prepare_run
-from llm_bench.core.workload import load_prompts
-from llm_bench.core.client import VLLMClient
+from llm_bench.loadgen.workload import load_prompts
+from llm_bench.loadgen.client import VLLMClient
 from llm_bench.telemetry.server import MetricsPoller
 from llm_bench.analysis.metrics import percentiles, per_bin_summary
 from llm_bench.analysis.plots import build_throughput_latency_windows, generate_benchmark_plots
 from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
 from llm_bench.analysis.schema import artifact_paths
-from llm_bench.utils.tokens import count_tokens
-from llm_bench.core.arrival_patterns import poisson_item_stream, closed_loop_tasks
+# Token counting is now handled client-side in RequestRecord creation
+# from llm_bench.utils.tokens import count_tokens  # Not needed for client.send() anymore
+from llm_bench.loadgen.arrival_patterns import poisson_item_stream, closed_loop_tasks
+from llm_bench.loadgen.records import RequestRecord
 from llm_bench.version import SCHEMA_VERSION
 
 from .sweep import run_sweep
@@ -48,7 +63,14 @@ async def _start_telemetry_watchers(args):
 
 async def _execute_load_test(args, prompts, client):
     """
-    Executes the load test based on the specified arrival mode (closed-loop or Poisson).
+    Client-side load test execution.
+
+    Semantics:
+    - Arrival timing is controlled by arrival patterns (closed_loop_tasks or
+    poisson_item_stream).
+    - Concurrency is limited ONLY by an asyncio.Semaphore inside VLLMClient.
+    - The client does NOT implement batching or scheduling; the server (vLLM)
+    is responsible for those concerns.
     """
     tasks = []
     wall_start = pd.Timestamp.utcnow().timestamp()
@@ -59,7 +81,6 @@ async def _execute_load_test(args, prompts, client):
             iterations=args.iterations,
             client=client,
             max_tokens=args.max_tokens,
-            tokens_counter=count_tokens,
         ):
             tasks.append(task)
     elif args.arrival == "poisson":
@@ -73,7 +94,7 @@ async def _execute_load_test(args, prompts, client):
 
         # SIMPLIFIED: No batching simulation - server handles batching
         async for p, pid in item_iter:
-            task = asyncio.create_task(client.send(p, pid, args.max_tokens, count_tokens))
+            task = asyncio.create_task(client.send(p, pid, args.max_tokens))
             tasks.append(task)
 
     results = await asyncio.gather(*tasks)
@@ -98,13 +119,8 @@ def _persist_request_data(ctx, results):
     paths = artifact_paths(Path(ctx.outdir))  # central names
     write_jsonl(str(paths["requests_jsonl"]), [r.__dict__ for r in results])
 
-    csv_cols = [
-        "run_id", "request_id", "prompt_id", "prompt",
-        "prompt_tokens", "completion_tokens", "total_tokens",
-        "arrival_ts", "enqueue_ts", "first_token_ts", "last_token_ts", "completion_ts",
-        "queue_s", "ttft_s", "tpot_ms", "service_s", "total_latency_s",
-        "http_status", "finish_reason", "error_type", "error", "concurrency_at_arrival", "output",
-    ]
+    # Derive CSV columns from RequestRecord to ensure alignment
+    csv_cols = RequestRecord.csv_columns()
 
     write_requests_csv(str(paths["requests_csv"]), [r.__dict__ for r in results], csv_cols)
 
@@ -138,25 +154,33 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
     Computes overall aggregate metrics, including throughput, latency percentiles,
     and server/GPU metrics.
 
-    GPU metrics are now extracted from server_df (scraped via /metrics endpoint)
-    rather than direct hardware access.
+    Client metrics (from RequestRecord):
+    - Request counts, error rates
+    - Throughput (req/s, tokens/s)
+    - Latency percentiles (ttft_s, total_latency_s, tpot_s)
+
+    Server metrics (from Prometheus scraping):
+    - GPU utilization and memory
+    - KV-cache metrics
+    - Other server-side observability metrics
+
+    Note: queue_s and service_s are server-side metrics and should NOT be
+    derived from RequestRecord. They are only available via server metrics scraping.
     """
     total_req = len(results)
     ok_req = len(df)
-    total_completion_tokens = int(df["completion_tokens"].sum()) if ok_req else 0
+    total_completion_tokens = int(df["completion_tokens"].sum()) if ok_req and "completion_tokens" in df.columns else 0
     req_per_s = ok_req / wall_seconds if wall_seconds > 0 else float("nan")
     tok_per_s = total_completion_tokens / wall_seconds if wall_seconds > 0 else float("nan")
 
-    ttft = percentiles(df["ttft_s"] if "ttft_s" in df else pd.Series([], dtype=float))
-    tpot = percentiles(df["tpot_ms"] if "tpot_ms" in df else pd.Series([], dtype=float))
-    lat  = percentiles(df["total_latency_s"] if "total_latency_s" in df else pd.Series([], dtype=float))
-    queue = percentiles(df["queue_s"] if "queue_s" in df else pd.Series([], dtype=float))
-    service = percentiles(df["service_s"] if "service_s" in df else pd.Series([], dtype=float))
+    # Client-side latency metrics (from RequestRecord)
+    ttft = percentiles(df["ttft_s"] if "ttft_s" in df.columns else pd.Series([], dtype=float))
+    tpot = percentiles(df["tpot_s"] if "tpot_s" in df.columns else pd.Series([], dtype=float))
+    lat = percentiles(df["total_latency_s"] if "total_latency_s" in df.columns else pd.Series([], dtype=float))
 
+    # Server metrics (from Prometheus scraping)
     kv_agg = {}
     server_csv_path = None
-
-    # Extract GPU stats from server metrics (via HTTP scraping, not direct hardware access)
     gpu_util_mean = None
     gpu_util_max = None
     gpu_peak_mb = None
@@ -183,11 +207,20 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
                 gpu_peak_mb = float(mem_series.max())
 
     return {
-        "total_req": total_req, "ok_req": ok_req, "total_completion_tokens": total_completion_tokens,
-        "req_per_s": req_per_s, "tok_per_s": tok_per_s,
-        "ttft": ttft, "tpot": tpot, "lat": lat, "queue": queue, "service": service,
-        "kv_agg": kv_agg, "server_csv_path": server_csv_path,
-        "gpu_util_mean": gpu_util_mean, "gpu_util_max": gpu_util_max,
+        # Client request metrics (from RequestRecord)
+        "total_req": total_req,
+        "ok_req": ok_req,
+        "total_completion_tokens": total_completion_tokens,
+        "req_per_s": req_per_s,
+        "tok_per_s": tok_per_s,
+        "ttft": ttft,
+        "tpot": tpot,
+        "lat": lat,
+        # Server metrics (from Prometheus scraping)
+        "kv_agg": kv_agg,
+        "server_csv_path": server_csv_path,
+        "gpu_util_mean": gpu_util_mean,
+        "gpu_util_max": gpu_util_max,
         "gpu_peak_mb": gpu_peak_mb
     }
 
@@ -224,12 +257,14 @@ def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggre
         "gpu_peak_memory_mb": summary_aggregates["gpu_peak_mb"],
         "gpu_util_mean_pct": summary_aggregates["gpu_util_mean"],
         "gpu_util_max_pct": summary_aggregates["gpu_util_max"],
-        "latency": {
+        "client_request_metrics": {
             "ttft_s": summary_aggregates["ttft"],
-            "tpot_ms": summary_aggregates["tpot"],
-            "total_s": summary_aggregates["lat"],
-            "queue_s": summary_aggregates["queue"],
-            "service_s": summary_aggregates["service"]
+            "tpot_s": summary_aggregates["tpot"],
+            "total_latency_s": summary_aggregates["lat"],
+        },
+        "server_metrics": {
+            # Server metrics are available via server_csv_path and kv_agg
+            # queue_s and service_s are server-side and not part of RequestRecord
         },
         "kv_metrics_present": sorted(list(summary_aggregates["kv_agg"].keys())),
         "kv_metrics_aggregates": summary_aggregates["kv_agg"],

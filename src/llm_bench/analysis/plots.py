@@ -73,9 +73,9 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
 
     _plot_scatter_with_mean_markers(
         df, per_bin,
-        x_col="prompt_tokens", y_col="tpot_ms",
-        mean_x_col="prompt_tokens_mean", mean_y_col="tpot_ms_mean",
-        x_label="Prompt length (tokens)", y_label="TPOT (ms/token)",
+        x_col="prompt_tokens", y_col="tpot_s",
+        mean_x_col="prompt_tokens_mean", mean_y_col="tpot_s_mean",
+        x_label="Prompt length (tokens)", y_label="TPOT (s/token)",
         title="TPOT vs Prompt Length",
         filename="tpot_vs_prompt_len.png", outdir=outdir
     )
@@ -91,7 +91,7 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
 
     # Bar plot for completion throughput
     per_bin_copy = per_bin.copy() # Operate on a copy to avoid modifying original per_bin
-    wall_seconds = float(df["completion_ts"].max() - df["arrival_ts"].min()) if not df.empty else 1.0
+    wall_seconds = float(df["completion_ts"].max() - df["sent_ts"].min()) if not df.empty else 1.0
     per_bin_copy["throughput_tokens_per_s"] = per_bin_copy["completion_tokens_sum"] / wall_seconds
 
     plt.figure(figsize=(10,6))
@@ -153,7 +153,7 @@ def build_throughput_latency_windows(
     Aggregates per-request data into fixed-size time windows to compute paired throughput and latency statistics.
     It considers warmup and cooldown periods to focus on stable-state performance.
 
-    df (pd.DataFrame): DataFrame containing per-request metrics, including 'arrival_ts', 'completion_ts', 'total_latency_s', and 'completion_tokens'.
+    df (pd.DataFrame): DataFrame containing per-request metrics, including 'sent_ts', 'completion_ts', 'total_latency_s', and 'completion_tokens'.
     window_s (float): The size of the time window in seconds for aggregation.
     warmup_s (float): Duration in seconds from the start of the test to exclude from analysis.
     cooldown_s (float): Duration in seconds from the end of the test to exclude from analysis.
@@ -166,13 +166,13 @@ def build_throughput_latency_windows(
         return pd.DataFrame()
 
     # Only successful completed requests with needed fields
-    cols_needed = {"arrival_ts", "completion_ts", "total_latency_s", "completion_tokens"}
+    cols_needed = {"sent_ts", "completion_ts", "total_latency_s", "completion_tokens"}
     if not cols_needed.issubset(df.columns):
         return pd.DataFrame()
     d = df.dropna(subset=["completion_ts", "total_latency_s"]).copy()
 
     # Time range (perf_counter-based)
-    t0 = float(d["arrival_ts"].min()) + warmup_s
+    t0 = float(d["sent_ts"].min()) + warmup_s
     t1 = float(d["completion_ts"].max()) - cooldown_s
     if not np.isfinite(t0) or not np.isfinite(t1) or t1 <= t0:
         return pd.DataFrame()
