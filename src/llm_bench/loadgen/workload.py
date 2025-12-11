@@ -126,13 +126,13 @@ def load_prompts(
     if mode == "demo":
         candidates = _load_demo_prompts()
     elif mode == "short":
-        candidates = _load_short_prompts(rng)
+        candidates = _load_short_prompts(num_prompts)
     elif mode == "long":
-        candidates = _load_long_prompts(rng)
+        candidates = _load_long_prompts(num_prompts)
     elif mode == "mixed":
-        candidates = _load_mixed_prompts(rng)
+        candidates = _load_mixed_prompts(num_prompts, seed)
     elif mode == "file":
-        candidates = _load_file_prompts(workload_file)
+        candidates = _load_file_prompts(workload_file, num_prompts, min_prompt_toks, max_prompt_toks, seed)
     elif mode == "wikitext":
         candidates = _load_dataset_prompts("wikitext", dataset_split, rng)
     elif mode == "lambada":
