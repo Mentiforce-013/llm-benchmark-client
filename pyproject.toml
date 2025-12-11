@@ -19,6 +19,12 @@ dependencies = [
   "transformers"
 ]
 
+[project.optional-dependencies]
+test = [
+  "pytest",
+  "pytest-asyncio",
+]
+
 [project.scripts]
 llm-bench = "llm_bench.cli.runner:main" 
 
