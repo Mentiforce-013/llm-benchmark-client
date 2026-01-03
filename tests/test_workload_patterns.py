@@ -590,3 +590,4 @@ class TestCountTokens:
         assert isinstance(count, int)
         assert count > 0
 
+
