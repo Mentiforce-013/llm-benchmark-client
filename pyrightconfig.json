@@ -1,0 +1,30 @@
+{
+    "include": [
+        "src",
+        "tests"
+    ],
+    "exclude": [
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "**/.venv",
+        "**/build",
+        "**/runs",
+        "**/sweep_runs"
+    ],
+    "venvPath": "${workspaceFolder}",
+    "venv": ".venv",
+    "extraPaths": [
+        "src"
+    ],
+    "pythonVersion": "3.10",
+    "typeCheckingMode": "basic",
+    "executionEnvironments": [
+        {
+            "root": "${workspaceFolder}",
+            "pythonVersion": "3.10",
+            "extraPaths": [
+                "${workspaceFolder}/src"
+            ]
+        }
+    ]
+}

@@ -38,7 +38,7 @@ def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df["prompt_len_bin"] = pd.cut(df["prompt_tokens"], bins=bins, labels=labels, include_lowest=True)
     per_bin = (
-        df.groupby("prompt_len_bin")
+        df.groupby("prompt_len_bin", observed=True)
           .agg(
               n=("prompt_len_bin","count"),
               prompt_tokens_mean=("prompt_tokens","mean"),

@@ -145,8 +145,7 @@ def _calculate_throughput_latency_windows(df, args, ctx):
     )
     paths = artifact_paths(Path(ctx.outdir))
     pairs_csv_path = str(paths["thr_lat_timeseries"])
-    if not pairs.empty:
-        pairs.to_csv(pairs_csv_path, index=False)
+    pairs.to_csv(pairs_csv_path, index=False)
     return pairs
 
 def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):

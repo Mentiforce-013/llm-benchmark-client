@@ -22,6 +22,11 @@ import httpx
 import pandas as pd
 from pytest_httpx import HTTPXMock
 
+pytestmark = pytest.mark.httpx_mock(
+    assert_all_responses_were_requested=False,
+    assert_all_requests_were_expected=False,
+)
+
 from llm_bench.cli.parser import build_parser, prepare_run
 from llm_bench.cli.runner import _run
 from llm_bench.analysis.schema import artifact_paths

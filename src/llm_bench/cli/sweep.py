@@ -64,7 +64,7 @@ def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
         return pd.DataFrame(rows)
     
     df = asyncio.run(run_all())
-    agg = df.groupby("lambda_rps").agg({
+    agg = df.groupby("lambda_rps", observed=True).agg({
         "throughput_req_per_s": ["mean", "std"],
         "throughput_tok_per_s": ["mean", "std"],
         "lat_p50": ["mean", "std"],

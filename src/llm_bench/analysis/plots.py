@@ -1,25 +1,34 @@
 import math
-import pandas as pd
+import os
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
-import os
+import pandas as pd
 
 from llm_bench.analysis.metrics import percentiles
+from llm_bench.analysis.schema import artifact_paths
 
 
 def generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args):
     """
     Generates various plots from the benchmark results.
     """
-    if not args.no_plots:
-        if not df.empty and not df[df['ttft_s'].notna()].empty: # Ensure there's data for plots
-            plot_latency_vs_prompt(df, per_bin, ctx.outdir)
-            plot_cdfs(df, ctx.outdir)
-        if server_df is not None and not server_df.empty:
-            plot_server_metrics(server_df, ctx.outdir)
-        if not pairs.empty:
-            plot_throughput_vs_latency_scatter(pairs, ctx.outdir, x_metric="tok_per_s", y_metric="lat_p95")
-            plot_throughput_latency_over_time(pairs, ctx.outdir)
+    if args.no_plots:
+        return
+
+    paths = artifact_paths(Path(ctx.outdir))
+    plots_dir: Path = paths["plots_dir"]
+    plots_dir.mkdir(parents=True, exist_ok=True)
+
+    if not df.empty and not df[df["ttft_s"].notna()].empty:  # Ensure there's data for plots
+        plot_latency_vs_prompt(df, per_bin, plots_dir)
+        plot_cdfs(df, plots_dir)
+    if server_df is not None and not server_df.empty:
+        plot_server_metrics(server_df, plots_dir)
+    if not pairs.empty:
+        plot_throughput_vs_latency_scatter(pairs, plots_dir, x_metric="tok_per_s", y_metric="lat_p95")
+        plot_throughput_latency_over_time(pairs, plots_dir)
 
 def _plot_scatter_with_mean_markers(
     df: pd.DataFrame,
@@ -32,7 +41,7 @@ def _plot_scatter_with_mean_markers(
     y_label: str,
     title: str,
     filename: str,
-    outdir: str
+    plots_dir: Path
 ):
     """
     Generates and saves a scatter plot with mean markers from per-bin data.
@@ -46,10 +55,10 @@ def _plot_scatter_with_mean_markers(
         if not math.isnan(row[mean_x_col]) and not math.isnan(row[mean_y_col]):
             plt.plot([row[mean_x_col]], [row[mean_y_col]], marker="x", markersize=8)
     plt.tight_layout()
-    plt.savefig(os.path.join(outdir, filename))
+    plt.savefig(plots_dir / filename)
     plt.close()
 
-def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str):
+def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, plots_dir: Path):
     """
     Generates and saves scatter plots showing TTFT, TPOT, and total latency against prompt length.
     It also includes bar plots for completion throughput by prompt length bin.
@@ -68,7 +77,7 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
         mean_x_col="prompt_tokens_mean", mean_y_col="ttft_s_mean",
         x_label="Prompt length (tokens)", y_label="TTFT (s)",
         title="TTFT vs Prompt Length",
-        filename="ttft_vs_prompt_len.png", outdir=outdir
+        filename="ttft_vs_prompt_len.png", plots_dir=plots_dir
     )
 
     _plot_scatter_with_mean_markers(
@@ -77,7 +86,7 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
         mean_x_col="prompt_tokens_mean", mean_y_col="tpot_s_mean",
         x_label="Prompt length (tokens)", y_label="TPOT (s/token)",
         title="TPOT vs Prompt Length",
-        filename="tpot_vs_prompt_len.png", outdir=outdir
+        filename="tpot_vs_prompt_len.png", plots_dir=plots_dir
     )
 
     _plot_scatter_with_mean_markers(
@@ -86,7 +95,7 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
         mean_x_col="prompt_tokens_mean", mean_y_col="latency_s_mean",
         x_label="Prompt length (tokens)", y_label="Total latency (s)",
         title="Total Latency vs Prompt Length",
-        filename="latency_vs_prompt_len.png", outdir=outdir
+        filename="latency_vs_prompt_len.png", plots_dir=plots_dir
     )
 
     # Bar plot for completion throughput
@@ -98,9 +107,9 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, outdir: str)
     plt.bar(per_bin_copy["prompt_len_bin"].astype(str), per_bin_copy["throughput_tokens_per_s"])
     plt.xlabel("Prompt length bin (tokens)"); plt.ylabel("Throughput (tokens/s, per-bin)")
     plt.title("Completion Throughput by Prompt Length Bin")
-    plt.tight_layout(); plt.savefig(os.path.join(outdir, "throughput_by_prompt_len_bin.png")); plt.close()
+    plt.tight_layout(); plt.savefig(plots_dir / "throughput_by_prompt_len_bin.png"); plt.close()
 
-def plot_cdfs(df: pd.DataFrame, outdir: str):
+def plot_cdfs(df: pd.DataFrame, plots_dir: Path):
     """
     Generates and saves Cumulative Distribution Function (CDF) plots for Time to First Token (TTFT) and Total Latency.
 
@@ -120,9 +129,9 @@ def plot_cdfs(df: pd.DataFrame, outdir: str):
         plt.figure(figsize=(10,6))
         plt.plot(xs, ys)
         plt.xlabel(f"{col} (seconds)"); plt.ylabel("CDF"); plt.title(title)
-        plt.tight_layout(); plt.savefig(os.path.join(outdir, fname)); plt.close()
+        plt.tight_layout(); plt.savefig(plots_dir / fname); plt.close()
 
-def plot_server_metrics(server_df: pd.DataFrame, outdir: str):
+def plot_server_metrics(server_df: pd.DataFrame, plots_dir: Path):
     """
     Generates and saves a time-series plot for KV cache usage ratio from server metrics.
 
@@ -140,7 +149,7 @@ def plot_server_metrics(server_df: pd.DataFrame, outdir: str):
         plt.figure(figsize=(10,6))
         plt.plot(server_df["t"], server_df[ratio_key])
         plt.xlabel("Time (s)"); plt.ylabel("KV cache usage ratio"); plt.title("KV Cache Usage Ratio Over Time")
-        plt.tight_layout(); plt.savefig(os.path.join(outdir, "kv_usage_ratio_over_time.png")); plt.close()
+        plt.tight_layout(); plt.savefig(plots_dir / "kv_usage_ratio_over_time.png"); plt.close()
 
 def build_throughput_latency_windows(
     df: pd.DataFrame,
@@ -203,7 +212,7 @@ def build_throughput_latency_windows(
 
 def plot_throughput_vs_latency_scatter(
     pairs_df: pd.DataFrame,
-    outdir: str,
+    plots_dir: Path,
     x_metric: str = "tok_per_s",   # or "req_per_s"
     y_metric: str = "lat_p95"      # "lat_p50" / "lat_p95" / "lat_p99"
 ):
@@ -226,12 +235,12 @@ def plot_throughput_vs_latency_scatter(
     plt.title("Throughput vs Latency")
     plt.grid(True, alpha=0.25)
     plt.tight_layout()
-    plt.savefig(os.path.join(outdir, "throughput_vs_latency_scatter.png"))
+    plt.savefig(plots_dir / "throughput_vs_latency_scatter.png")
     plt.close()
 
 def plot_throughput_latency_over_time(
     pairs_df: pd.DataFrame,
-    outdir: str
+    plots_dir: Path
 ):
     """
     Generates and saves a time-series plot showing throughput and latency over the duration of the benchmark run.
@@ -262,7 +271,7 @@ def plot_throughput_latency_over_time(
         labels += [l.get_label() for l in L]
     ax1.legend(lines, labels, loc="upper right")
     plt.tight_layout()
-    plt.savefig(os.path.join(outdir, "throughput_latency_over_time.png"))
+    plt.savefig(plots_dir / "throughput_latency_over_time.png")
     plt.close()
 
 def plot_capacity_curve(agg_df: pd.DataFrame, outdir: str):
@@ -291,6 +300,6 @@ def plot_capacity_curve(agg_df: pd.DataFrame, outdir: str):
     plt.title("Throughput vs Latency (Capacity Curve)")
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig(os.path.join(outdir, "capacity_curve.png"))
+    plt.savefig(Path(outdir) / "capacity_curve.png")
     plt.close()
 
