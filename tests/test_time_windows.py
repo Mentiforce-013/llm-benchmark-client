@@ -1,10 +1,11 @@
-"""
-Tier 1 tests: Time windows and aggregation logic.
+"""Tier 1 tests: Time-window aggregation invariants.
 
-These tests cover:
-- build_throughput_latency_windows() - time window aggregation
-
-All tests are pure local functions with pandas DataFrames, no I/O or network dependencies.
+These tests ensure build_throughput_latency_windows:
+- Returns empty frames for missing/invalid inputs.
+- Buckets requests by completion time, respects warmup/cooldown and minimum
+  point thresholds, and aligns boundaries correctly.
+- Computes throughput/latency percentiles per window without mutating inputs.
+Pure pandas math—no I/O or network dependencies.
 """
 import pytest
 import pandas as pd

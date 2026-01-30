@@ -52,13 +52,45 @@ Server-side metrics (from Prometheus scraping):
 *   `llm_bench/analysis/schema.py`: Defines canonical request schema (`REQUESTS_COLUMNS`) and artifact naming conventions.
 *   `llm_bench/telemetry/poller.py`: Contains `MetricsPoller` class for scraping server-side Prometheus metrics.
 
-## How to Run
+## Installation
 
-To run a benchmark, you can use the `llm_bench` module directly. Ensure you have the required dependencies installed (typically via `pip install -r requirements.txt`).
+### Option 1: Install as a Package (Recommended)
+
+Install the package in editable mode so you can run it from anywhere:
+
+```bash
+cd llm-benchmark-client
+source .venv/bin/activate  # or activate your venv
+pip install -e .
+```
+
+After installation, you can run benchmarks using:
+
+```bash
+llm-bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
+```
+
+### Option 2: Run Without Installation
+
+If you don't want to install the package, you can run it directly as a module:
+
+```bash
+cd llm-benchmark-client
+source .venv/bin/activate  # or activate your venv
+python -m llm_bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
+```
+
+**Note:** When running without installation, ensure you're in the `llm-benchmark-client` directory or have the `src/` directory in your Python path.
+
+## How to Run
 
 **Example: Running a demo workload with Poisson arrivals:**
 
 ```bash
+# If installed:
+llm-bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
+
+# Or without installation:
 python -m llm_bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
 ```
 
@@ -71,4 +103,33 @@ This command will:
 *   Use prompts from the "demo" workload.
 *   Save all outputs (CSV, JSON, plots, Markdown report) to the `my_benchmark_run` directory.
 
-Refer to `python -m llm_bench --help` for a full list of available arguments and options.
+Refer to `llm-bench --help` or `python -m llm_bench --help` for a full list of available arguments and options.
+
+## Artifact Outputs
+
+Each run writes a self-contained output directory (default: `runs/<run_id>`). Key files:
+
+- `requests.jsonl`: one JSON record per request (see `RequestRecord` fields).
+- `requests.csv`: same records as CSV for analysis in pandas/Excel.
+- `summary.json`: aggregate metrics (throughput, percentiles, request counts, KV/cache stats if available).
+- `summary.md`: human-readable report with tables and plot links.
+- `per_bin_summary.csv`: aggregates by prompt length bins.
+- `throughput_latency_timeseries.csv`: windowed throughput/latency time series.
+- `server_metrics_timeseries.csv`: scraped `/metrics` time series (if enabled).
+- `plots/`: latency-vs-prompt, CDFs, throughput/latency, KV cache plots.
+
+Sweep runs (when `--sweep` is used) write an aggregate directory (default: `sweep_runs/`):
+
+- `sweep_raw.csv`: one row per (λ, repeat) run, including throughput, total latency p50/p95/p99, and TTFT/TPOT mean/p50/p95/p99.
+- `sweep_summary.csv`: mean/std per λ across repeats for those metrics.
+- `capacity_curve.png`: capacity curve plot derived from sweep summary.
+- `lambda{λ}_rep{r}/`: per-run artifacts as listed above.
+
+## Random Prompt Selection and Poisson Arrival
+
+When using Poisson arrivals (`--arrival poisson`), inter-arrival times follow an exponential distribution (Poisson process). Prompt selection is randomized per arrival and is reproducible when `--seed` is set.
+
+Key points:
+- `--seed` seeds the RNG used for Poisson inter-arrival timing and per-request prompt selection.
+- Prompt lists are shuffled deterministically during workload preparation, then sampled randomly for each Poisson arrival.
+- Closed-loop arrivals (`--arrival closed`) iterate deterministically through prompts.

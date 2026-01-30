@@ -1,15 +1,14 @@
-"""
-Tier 4 tests: CLI & Run Orchestration (Mocked Dependencies).
+"""Tier 4 tests: CLI & run orchestration invariants (mocked dependencies).
 
-These tests cover:
-- build_parser() - argument parser construction
-- prepare_run() - run context preparation
-- _process_results_to_dataframes() - DataFrame conversion
-- _compute_summary_aggregates() - summary metric computation
-- _persist_request_data() - data persistence
-- run_sweep() - sweep orchestration
-
-All tests use heavy mocking to avoid network/GPU dependencies.
+These tests lock in that:
+- CLI defaults/choices are wired correctly and reject invalid inputs.
+- prepare_run produces unique run_ids and output directories consistently.
+- Result processing preserves schema split between successes/errors and
+  summary aggregates compute throughput/percentiles/GPU metrics deterministically.
+- Persistence writes JSONL/CSV with canonical columns and uses artifact paths.
+- run_sweep fans out runs per λ×repeat, aggregates results, and writes sweep CSVs
+  while invoking plotting hooks.
+All heavy dependencies are mocked to keep tests hermetic.
 """
 import pytest
 import argparse

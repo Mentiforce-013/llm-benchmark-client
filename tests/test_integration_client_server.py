@@ -1,14 +1,13 @@
-"""
-Integration tests: End-to-end client flow against mocked HTTP server.
+"""Integration tests: End-to-end client invariants against mocked HTTP server.
 
-These tests exercise the full client workflow:
-- CLI runner (_run) with real HTTP calls mocked via pytest-httpx
-- VLLMClient streaming behavior (TTFT, completion, token counting)
-- MetricsPoller scraping /metrics endpoint
-- Artifact persistence (JSONL/CSV/summary, plots)
-- Error handling paths
-
-All tests use mocked HTTP endpoints (no real server, GPU, or model).
+These tests exercise that:
+- _run drives closed-loop arrival with SSE streaming while capturing TTFT/latency
+  and writing artifacts with expected schema.
+- MetricsPoller scrapes Prometheus text and propagates GPU/KV aggregates into
+  summaries and CSVs.
+- Error paths (HTTP 500, timeouts) record failures without crashing runs.
+- Plot toggles obey --no-plots and generate non-empty files when enabled.
+All HTTP/model/GPU surfaces are mocked; no real network or GPU usage.
 """
 import asyncio
 import json

@@ -1,10 +1,10 @@
-"""
-Tier 0 tests: Schema validation and artifact path resolution.
+"""Tier 0 tests: Schema validation and artifact path invariants.
 
-These tests cover:
-- artifact_paths() - path resolution
-- REQUESTS_COLUMNS - schema constants
-- RequestRecord.csv_columns() - CSV column order
+These tests pin that:
+- artifact_paths produces consistent relative/absolute locations for all
+  expected artifacts and plot outputs.
+- REQUESTS_COLUMNS remains immutable and contains required request fields.
+- RequestRecord.csv_columns mirrors dataclass order and supersets REQUESTS_COLUMNS.
 """
 import pytest
 from pathlib import Path

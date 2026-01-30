@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Iterable, List, Mapping, Sequence
 
+import pandas as pd
+
 from llm_bench.version import SCHEMA_VERSION
 
 # -----------------------------
@@ -124,3 +126,57 @@ def fill_missing_optional(df) -> None:
 
 # Expose schema version here so callers can log it alongside artifacts
 SCHEMA_VERSION_EXPORTED: Final[str] = SCHEMA_VERSION
+
+# -----------------------------
+# Data type enforcement helpers
+# -----------------------------
+
+_PER_BIN_NUMERIC_COLUMNS: Final[Sequence[str]] = (
+    "n",
+    "prompt_tokens_mean",
+    "ttft_s_mean",
+    "tpot_s_mean",
+    "latency_s_mean",
+    "completion_tokens_sum",
+)
+
+_THR_LAT_NUMERIC_COLUMNS: Final[Sequence[str]] = (
+    "n",
+    "req_per_s",
+    "tok_per_s",
+    "lat_p50",
+    "lat_p95",
+    "lat_p99",
+    "t_start",
+    "t_end",
+)
+
+def coerce_per_bin_dtypes(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy with numeric per-bin columns coerced (safe for plotting/CSV)."""
+    out = df.copy()
+    for col in _PER_BIN_NUMERIC_COLUMNS:
+        if col in out.columns:
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+    return out
+
+def coerce_thr_lat_dtypes(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy with throughput/latency window columns coerced to numeric."""
+    out = df.copy()
+    for col in _THR_LAT_NUMERIC_COLUMNS:
+        if col in out.columns:
+            out[col] = pd.to_numeric(out[col], errors="coerce")
+    return out
+
+def coerce_server_metrics_dtypes(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return a copy with server metrics columns coerced to numeric where possible.
+    Keeps the time column 't' as float and attempts numeric conversion for others.
+    """
+    out = df.copy()
+    if "t" in out.columns:
+        out["t"] = pd.to_numeric(out["t"], errors="coerce")
+    for col in out.columns:
+        if col == "t":
+            continue
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+    return out

@@ -68,7 +68,7 @@ def _load_file_prompts(
 
 def _load_dataset_prompts(
     dataset_name: str,
-    dataset_config: str,
+    dataset_config: Optional[str],
     dataset_split: str,
     num_prompts: int,
     min_prompt_toks: int,
@@ -77,7 +77,10 @@ def _load_dataset_prompts(
 ) -> List[str]:
     """Loads prompts from a Hugging Face dataset, filtering and shuffling."""
     print(f"[INFO] Loading {dataset_name} split='{dataset_split}' (this may take a while)...", flush=True)
-    ds = load_dataset(dataset_name, dataset_config, split=dataset_split)
+    if dataset_config:
+        ds = load_dataset(dataset_name, dataset_config, split=dataset_split)
+    else:
+        ds = load_dataset(dataset_name, split=dataset_split)
     ds = ds.filter(lambda x: min_prompt_toks <= count_tokens(x["text"]) <= max_prompt_toks)
     ds = ds.shuffle(seed=seed) # important to shuffle before selecting / avoids bias
     return [x["text"] for x in ds.select(range(num_prompts))]
@@ -96,7 +99,7 @@ def load_prompts(
     backend: Optional[str] = None,
 ) -> List[str]:
     """
-    Return a list of prompts for the requested workload `mode`, filtered by token length.
+    Return a list of prompts for the requested workload `mode`.
 
     Parameters
     ----------
@@ -109,16 +112,23 @@ def load_prompts(
     num_prompts : int
         Max number of prompts to return after filtering.
     min_prompt_toks, max_prompt_toks : int
-        Inclusive token-length bounds (after tokenization).
+        Inclusive token-length bounds (after tokenization). Only used for filtering
+        in "file", "wikitext", and "lambada" modes. Ignored for "demo", "short",
+        "long", and "mixed" modes.
     dataset_split : str
-        Split identifier for dataset-backed modes (e.g., "validation", "test"). (Optional for non-dataset modes.)
+        Split identifier for dataset-backed modes (e.g., "validation", "test").
+        Used only for "wikitext" and "lambada" modes.
     model, backend : str | None
         Hints for token counting (e.g., backend in {"vllm","openai","hf"} and model name).
+        Used only when token filtering is applied ("file", "wikitext", "lambada" modes).
 
     Notes
     -----
+    - Token length filtering is only applied for "file", "wikitext", and "lambada" modes.
+      For "demo", "short", "long", and "mixed" modes, prompts are returned as-is without
+      token-based filtering (these modes already provide controlled prompt lengths).
     - Token counting is centralized via llm_bench.utils.tokens.count_tokens.
-    - After filtering by token length, prompts are deterministically shuffled and truncated to `num_prompts`.
+    - Prompts are deterministically shuffled and truncated to `num_prompts`.
     """
     rng = random.Random(seed)
 
@@ -134,20 +144,12 @@ def load_prompts(
     elif mode == "file":
         candidates = _load_file_prompts(workload_file, num_prompts, min_prompt_toks, max_prompt_toks, seed)
     elif mode == "wikitext":
-        candidates = _load_dataset_prompts("wikitext", dataset_split, rng)
+        candidates = _load_dataset_prompts("wikitext", "wikitext-103-v1", dataset_split or "train", num_prompts, min_prompt_toks, max_prompt_toks, seed)
     elif mode == "lambada":
-        candidates = _load_dataset_prompts("lambada", dataset_split, rng)
+        candidates = _load_dataset_prompts("lambada", None, dataset_split or "test", num_prompts, min_prompt_toks, max_prompt_toks, seed)
     else:
         raise ValueError(f"Unknown workload mode: {mode}")
     
-    # 2) Filter by token length using centralized tokenizer
-    # def _keep(p: str) -> bool:
-    #     t = count_tokens(p, model=model, backend=backend)
-    #     return (t >= min_prompt_toks) and (t <= max_prompt_toks)
-
-    # filtered = [p for p in candidates if _keep(p)]
-    filtered = [p for p in candidates]
-
-    # 3) Deterministic shuffle & cap to num_prompts
-    rng.shuffle(filtered)
-    return filtered[: max(num_prompts, 0)]
+    # 2) Deterministic shuffle & cap to num_prompts
+    rng.shuffle(candidates)
+    return candidates[: max(num_prompts, 0)]

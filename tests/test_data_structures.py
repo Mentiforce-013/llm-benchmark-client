@@ -1,12 +1,12 @@
-"""
-Tier 2 tests: Data structures and serialization.
+"""Tier 2 tests: Data structures and serialization invariants.
 
-These tests cover:
-- RequestRecord dataclass (instantiation, field defaults, __post_init__)
-- write_json(), write_jsonl(), write_requests_csv() - file I/O helpers
-- write_markdown_summary() - markdown report generation
-
-Tests use tmp_path fixture for file I/O operations.
+These tests pin the semantics that:
+- RequestRecord derives latency/token fields deterministically without
+  overwriting explicit values.
+- JSON/JSONL/CSV writers emit stable, UTF-8-encoded artifacts with column order
+  matching schema and resilient handling of missing/extra fields.
+- Markdown summaries include expected sections/metrics and handle optional
+  plots/None values gracefully.
 """
 import pytest
 import json

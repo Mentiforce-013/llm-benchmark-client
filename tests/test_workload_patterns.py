@@ -1,13 +1,13 @@
-"""
-Tier 3 tests: Workload & Arrival Pattern Generators.
+"""Tier 3 tests: Workload & arrival generator invariants.
 
-These tests cover:
-- load_prompts() - workload loading
-- poisson_item_stream() - Poisson arrival pattern
-- closed_loop_tasks() - closed loop arrival pattern
-- count_tokens() - token counting
-
-Tests use mocked time/async and fixed seeds for determinism.
+These tests assert that:
+- load_prompts respects mode selection, seed determinism, file inputs, and
+  prompt caps/validation.
+- poisson_item_stream/closed_loop_tasks yield prompt/pid tuples respecting
+  budgets, horizons, deterministic pids, and cycling semantics.
+- count_tokens returns reasonable counts across backends with fallbacks/caching
+  and handles unicode safely.
+Timing and randomness are controlled via mocks and fixed seeds.
 """
 import pytest
 import asyncio

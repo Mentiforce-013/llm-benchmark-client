@@ -44,23 +44,28 @@ async def closed_loop_tasks(
 
 
 async def poisson_item_stream(
-    prompts, rate, horizon_s=None, request_budget=None
+    prompts, rate, horizon_s=None, request_budget=None, seed=None
 ):
     """
     Generate (prompt, pid) tuples according to Poisson arrival process.
 
     This implements an open-loop arrival pattern with exponentially distributed
     inter-arrival times, simulating realistic bursty traffic patterns.
+    Prompts are randomly selected for each arrival.
 
     Args:
-        prompts: List of prompts to cycle through
+        prompts: List of prompts to randomly select from
         rate: Average requests per second (lambda parameter)
         horizon_s: Optional time limit in seconds
         request_budget: Optional maximum number of requests
+        seed: Optional random seed for reproducibility (seeds numpy RNG)
 
     Yields:
         tuple: (prompt_text, prompt_id) for each arrival
     """
+    if seed is not None:
+        np.random.seed(seed)
+
     start = time.perf_counter()
     count = 0
     pid = 0
@@ -75,7 +80,8 @@ async def poisson_item_stream(
         inter_arrival = np.random.exponential(scale=1.0 / rate)
         await asyncio.sleep(inter_arrival)
 
-        yield (prompts[pid % n_prompts], pid)
+        prompt_idx = np.random.randint(0, n_prompts)
+        yield (prompts[prompt_idx], pid)
         pid += 1
         count += 1
 
@@ -87,24 +93,30 @@ async def poisson_request_stream(
     max_tokens: int,
     horizon_s: Optional[float] = None,
     request_budget: Optional[int] = None,
+    seed: Optional[int] = None,
 ) -> AsyncIterator[asyncio.Task]:
     """
     Yield asyncio.Tasks that send requests according to Poisson arrival process.
 
     This combines Poisson arrival generation with task creation for convenience.
     Requests arrive with exponentially distributed inter-arrival times.
+    Prompts are randomly selected for each arrival.
 
     Args:
-        prompts: List of prompt strings
+        prompts: List of prompt strings to randomly select from
         rate: Average requests per second (lambda parameter)
         client: Client instance with send() method
         max_tokens: Maximum tokens to generate per request
         horizon_s: Optional time limit in seconds
         request_budget: Optional maximum number of requests
+        seed: Optional random seed for reproducibility (seeds numpy RNG)
 
     Yields:
         asyncio.Task: Task for each request according to Poisson process
     """
+    if seed is not None:
+        np.random.seed(seed)
+
     start = time.perf_counter()
     count = 0
     pid = 0
@@ -119,7 +131,8 @@ async def poisson_request_stream(
         inter_arrival = np.random.exponential(scale=1.0 / rate)
         await asyncio.sleep(inter_arrival)
 
-        p = prompts[pid % n_prompts]
+        prompt_idx = np.random.randint(0, n_prompts)
+        p = prompts[prompt_idx]
         task = asyncio.create_task(
             client.send(p, pid, max_tokens)
         )

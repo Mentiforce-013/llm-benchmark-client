@@ -1,11 +1,11 @@
-"""
-Tier 0 tests: Pure math and aggregation functions.
+"""Tier 0 tests: Pure metrics aggregation invariants.
 
-These tests cover:
-- percentiles() - percentile calculation
-- per_bin_summary() - bin aggregation
-
-All tests are pure local functions with no I/O or network dependencies.
+These tests assert that:
+- percentiles drops NaNs, coerces numerics, and returns stable mean/pXX values
+  across edge cases (empty, single, large, strings).
+- per_bin_summary bins prompt lengths as expected and aggregates latency/token
+  stats per bin with correct labels and handling of missing/NaN values.
+All tests are pure pandas/numpy—no I/O or network calls.
 """
 import pytest
 import pandas as pd

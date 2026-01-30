@@ -59,6 +59,14 @@ def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
                     "lat_p50": summary["client_request_metrics"]["total_latency_s"]["p50"],
                     "lat_p95": summary["client_request_metrics"]["total_latency_s"]["p95"],
                     "lat_p99": summary["client_request_metrics"]["total_latency_s"]["p99"],
+                    "ttft_mean": summary["client_request_metrics"]["ttft_s"]["mean"],
+                    "ttft_p50": summary["client_request_metrics"]["ttft_s"]["p50"],
+                    "ttft_p95": summary["client_request_metrics"]["ttft_s"]["p95"],
+                    "ttft_p99": summary["client_request_metrics"]["ttft_s"]["p99"],
+                    "tpot_mean": summary["client_request_metrics"]["tpot_s"]["mean"],
+                    "tpot_p50": summary["client_request_metrics"]["tpot_s"]["p50"],
+                    "tpot_p95": summary["client_request_metrics"]["tpot_s"]["p95"],
+                    "tpot_p99": summary["client_request_metrics"]["tpot_s"]["p99"],
                 })
 
         return pd.DataFrame(rows)
@@ -70,6 +78,14 @@ def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
         "lat_p50": ["mean", "std"],
         "lat_p95": ["mean", "std"],
         "lat_p99": ["mean", "std"],
+        "ttft_mean": ["mean", "std"],
+        "ttft_p50": ["mean", "std"],
+        "ttft_p95": ["mean", "std"],
+        "ttft_p99": ["mean", "std"],
+        "tpot_mean": ["mean", "std"],
+        "tpot_p50": ["mean", "std"],
+        "tpot_p95": ["mean", "std"],
+        "tpot_p99": ["mean", "std"],
     }).reset_index()
 
     df.to_csv(os.path.join(outdir, "sweep_raw.csv"), index=False)

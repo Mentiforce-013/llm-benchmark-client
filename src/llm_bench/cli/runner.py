@@ -22,7 +22,12 @@ from llm_bench.telemetry.poller import MetricsPoller
 from llm_bench.analysis.metrics import percentiles, per_bin_summary
 from llm_bench.analysis.plots import build_throughput_latency_windows, generate_benchmark_plots
 from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
-from llm_bench.analysis.schema import artifact_paths
+from llm_bench.analysis.schema import (
+    artifact_paths,
+    coerce_per_bin_dtypes,
+    coerce_thr_lat_dtypes,
+    coerce_server_metrics_dtypes,
+)
 # Token counting is now handled client-side in RequestRecord creation
 # from llm_bench.utils.tokens import count_tokens  # Not needed for client.send() anymore
 from llm_bench.loadgen.arrival_patterns import poisson_item_stream, closed_loop_tasks
@@ -90,6 +95,7 @@ async def _execute_load_test(args, prompts, client):
         rate=args.lambda_rps,
         horizon_s=args.horizon_s if args.horizon_s > 0 else None,
         request_budget=args.request_budget if args.request_budget > 0 else None,
+        seed=args.seed,
         )
 
         # SIMPLIFIED: No batching simulation - server handles batching
@@ -143,6 +149,7 @@ def _calculate_throughput_latency_windows(df, args, ctx):
         cooldown_s=float(args.cooldown_s),
         min_points_per_bucket=5
     )
+    pairs = coerce_thr_lat_dtypes(pairs)
     paths = artifact_paths(Path(ctx.outdir))
     pairs_csv_path = str(paths["thr_lat_timeseries"])
     pairs.to_csv(pairs_csv_path, index=False)
@@ -185,6 +192,7 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
     gpu_peak_mb = None
 
     if server_df is not None and not server_df.empty:
+        server_df = coerce_server_metrics_dtypes(server_df)
         server_csv_path = str(artifact_paths(Path(ctx.outdir))["server_metrics"])
         server_df.to_csv(server_csv_path, index=False)
         for k in server_df.columns:
@@ -227,7 +235,7 @@ def _generate_per_bin_summary(df, ctx):
     """
     Generates and saves a summary of metrics grouped by prompt token length bins.
     """
-    per_bin = per_bin_summary(df)
+    per_bin = coerce_per_bin_dtypes(per_bin_summary(df))
     per_bin_path = os.path.join(ctx.outdir, "per_bin_summary.csv")
     if not per_bin.empty:
         per_bin.to_csv(per_bin_path, index=False)
