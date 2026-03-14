@@ -7,6 +7,7 @@ build-backend = "setuptools.build_meta"
 name = "llm_bench"
 version = "0.1.0"
 description = "Benchmark harness for custom LLM schedulers vs vLLM"
+readme = "readme.md"
 requires-python = ">=3.10"
 dependencies = [
   "pandas",
@@ -27,6 +28,10 @@ test = [
   "pytest-mock",
   "pytest-httpx"
 ]
+
+[project.urls]
+"Homepage" = "https://github.com/Mentiforce-013/LLMQueueScheduler"
+"Bug Tracker" = "https://github.com/Mentiforce-013/LLMQueueScheduler/issues"
 
 [project.scripts]
 llm-bench = "llm_bench.cli.runner:main" 

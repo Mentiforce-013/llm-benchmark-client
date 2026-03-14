@@ -179,6 +179,9 @@ def build_throughput_latency_windows(
     if not cols_needed.issubset(df.columns):
         return pd.DataFrame()
     d = df.dropna(subset=["completion_ts", "total_latency_s"]).copy()
+    # Some servers may omit token usage; treat missing completion_tokens as 0
+    # so throughput windowing remains robust.
+    d["completion_tokens"] = pd.to_numeric(d["completion_tokens"], errors="coerce").fillna(0.0)
 
     # Time range (perf_counter-based)
     t0 = float(d["sent_ts"].min()) + warmup_s
