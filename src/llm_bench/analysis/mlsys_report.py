@@ -212,6 +212,21 @@ def _check_records(run_dir: Path, summary: dict):
         raise ValueError("Request rows disagree with summary.json")
 
 
+def _check_preflight(directory, summary):
+    report = json.loads((directory / "preflight.json").read_text(encoding="utf-8"))
+    inputs = report["inputs"]
+    if (report["failed"] or not inputs or report["checked"] != len(inputs)
+            or len({row["prompt_sha256"] for row in inputs}) != summary["distinct_inputs"]
+            or len(inputs) != summary["distinct_inputs"]
+            or any(row["error_type"] for row in inputs)
+            or (summary.get("verify_token_ids") and not all(row["ids_verified"] for row in inputs))):
+        raise ValueError("Incomplete or failed prompt preflight")
+    for key in ("temperature", "prompt_format", "input_ids_sha256", "chat_template_sha256",
+                "add_special_tokens", "tokenizer_revision", "prompt_pool_sha256"):
+        if report.get(key) != summary.get(key):
+            raise ValueError(f"Prompt preflight disagrees on {key}")
+
+
 def validate_mode_artifacts(mode_id: str, outdir: Path) -> Tuple[pd.DataFrame, bool]:
     """Preserve exists for old ledgers and report content checks separately."""
     rows = []
@@ -244,7 +259,11 @@ def validate_mode_artifacts(mode_id: str, outdir: Path) -> Tuple[pd.DataFrame, b
                 try:
                     summary = json.loads((directory / ARTIFACTS.summary_json).read_text(encoding="utf-8"))
                     _check_records(directory, summary)
-                except (KeyError, TypeError, ValueError, csv.Error) as error:
+                    if summary.get("preflight"):
+                        evidence = check(directory / "preflight.json", "run")
+                        if evidence["valid"]:
+                            _check_preflight(directory, summary)
+                except (KeyError, TypeError, ValueError, AttributeError, csv.Error) as error:
                     run[ARTIFACTS.summary_json].update(valid=False, error=str(error))
     return pd.DataFrame(rows), all(row["valid"] for row in rows)
 
@@ -258,7 +277,9 @@ def _validate_comparison(modes, spec):
     baseline = {}
     smoke = False
     failures = 0
-    keys = ("schema_version", "model", "workload", "num_prompts", "actual_num_prompts",
+    keys = ("prompt_format", "temperature", "add_special_tokens", "chat_template_sha256",
+            "tokenizer", "tokenizer_revision", "tokenizer_commit", "input_ids_sha256",
+            "preflight", "verify_token_ids", "schema_version", "model", "workload", "num_prompts", "actual_num_prompts",
             "prompt_pool_sha256", "seed", "arrival", "horizon_s", "request_budget",
             "max_tokens", "max_concurrent", "warmup_s", "cooldown_s", "window_s",
             "metrics_interval_s", "dataset_split", "prompt_token_window", "retry_attempts")
@@ -291,7 +312,7 @@ def _validate_comparison(modes, spec):
                     if value != target:
                         raise ValueError(f"{key} disagrees with the spec in {path}")
                 # Prompt order and seed may vary across repeats, never between modes.
-                group = repeat if key in ("seed", "prompt_pool_sha256") else None
+                group = repeat if key in ("seed", "prompt_pool_sha256", "input_ids_sha256") else None
                 if baseline.setdefault((group, key), value) != value:
                     raise ValueError(f"Unmatched {key} in {path}")
             smoke |= bool(data.get("request_budget", 0))
@@ -595,6 +616,8 @@ def run(args: argparse.Namespace) -> None:
         raise RuntimeError("No valid mode artifacts loaded. Cannot run RQ analysis.")
 
     smoke, failures = _validate_comparison(loaded_modes, spec)
+    if failures and args.require_clean_validation:
+        raise RuntimeError(f"Comparison blocked by {failures} failed requests")
     rq1 = rq1_table(loaded_modes)
     steady = "steady_req_per_s_mean" in rq1
     basis = "steady window" if steady and not smoke else "full run including drain"

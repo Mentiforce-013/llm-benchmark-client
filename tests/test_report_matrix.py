@@ -4,6 +4,7 @@ import io
 import json
 import socket
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -37,8 +38,25 @@ def test_plan_has_no_side_effects(spec, capsys, tmp_path):
         get.assert_not_called()
     output = capsys.readouterr().out
     assert "--sweep-lambdas 1 2 --sweep-repeats 2" in output
+    assert output.count("--verify-token-ids") == 3
     assert output.count("--arrival closed --iterations 5") == 2
     assert not (tmp_path / "sample run").exists()
+
+
+def test_matrix_propagates_format_and_pins_and_rejects_sampling(spec, capsys):
+    path = Path(spec[1])
+    data = json.loads(path.read_text())
+    controls = data["fairness_controls"]
+    controls.update(prompt_format="chat", tokenizer_revision="pinned", temperature=0)
+    path.write_text(json.dumps(data))
+    report_matrix.main([*spec, "--dry-run"])
+    output = capsys.readouterr().out
+    assert output.count("--prompt-format chat") == 3
+    assert output.count("--tokenizer-revision pinned") == 3
+    controls["temperature"] = 1
+    path.write_text(json.dumps(data))
+    with pytest.raises(SystemExit):
+        report_matrix.main([*spec, "--dry-run"])
 
 
 def test_live_matrix_rejects_ambiguous_or_mismatched_backends(spec, tmp_path):

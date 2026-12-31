@@ -46,9 +46,12 @@ def run_sweep(args, lambdas, repeats, outdir="sweep_runs"):
         from .runner import _run
 
         rows = []
+        probe_cache = {}
         for lam in lambdas:
             for r in range(repeats):
                 run_args = copy(args)
+                run_args._probe_cache = probe_cache
+                run_args.sweep = True
                 run_args.lambda_rps = lam
                 run_args.seed = getattr(args, "seed", 42) + r
                 run_args.outdir = str(root / f"lambda{lam}_rep{r}")

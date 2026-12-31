@@ -38,6 +38,8 @@ class PortfolioConfig:
     server_dir: Path = Path("../llm-scheduler-server")
     server_python: Path | None = None
     dry_run: bool = False
+    prompt_format: str = "auto"
+    revision: str | None = None
 
 
 def _wait_for_health(proc, cfg: PortfolioConfig, policy: str) -> None:
@@ -76,6 +78,9 @@ def _client_sweep(cfg: PortfolioConfig, outdir: Path) -> list[str]:
         cfg.metrics_url,
         "--model",
         cfg.model,
+        "--prompt-format", cfg.prompt_format,
+        "--verify-token-ids",
+        *(["--tokenizer-revision", cfg.revision] if cfg.revision else []),
         "--workload",
         "demo",
         "--num-prompts", "8",
@@ -132,6 +137,8 @@ def _server_command(cfg: PortfolioConfig, policy: str, port: int) -> list[str]:
         "--runtime", "custom", "--scheduler", policy, "--model-name", cfg.model,
         "--max-batch-size", "32", "--batch-timeout", "0.1",
     ]
+    if cfg.revision:
+        cmd.extend(["--model-revision", cfg.revision, "--tokenizer-revision", cfg.revision])
     if policy == "dynamic":
         cmd.extend([
             "--dynamic-bs-min", "2", "--dynamic-bs-mid", "16", "--dynamic-bs-max", "32",
@@ -205,6 +212,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--server-dir", type=Path, default=Path("../llm-scheduler-server"))
     p.add_argument("--server-python", type=Path, help="Defaults to the server's .venv interpreter")
     p.add_argument("--model", default="TinyLlama/TinyLlama-1.1B-Chat-v1.0")
+    p.add_argument("--prompt-format", choices=["auto", "raw", "chat"], default="auto")
+    p.add_argument("--revision", help="Pin the model and tokenizer to the same revision")
     p.add_argument("--lambdas", "--sweep-lambdas", type=float, nargs="+", default=[1.0, 2.0, 4.0])
     p.add_argument("--sweep-repeats", type=int, default=2)
     p.add_argument("--horizon-s", type=int, default=30)

@@ -104,7 +104,7 @@ def tmp_run_ctx(tmp_path):
     parser = build_parser()
     args = parser.parse_args([
         "--outdir", str(tmp_path / "test_run"),
-        "--workload", "demo",
+        "--workload", "demo", "--prompt-format", "raw",
         "--num-prompts", "2",
         "--iterations", "1",
         "--arrival", "closed",
@@ -424,7 +424,7 @@ async def test_plots_enabled(httpx_mock: HTTPXMock, tmp_path):
     parser = build_parser()
     args = parser.parse_args([
         "--outdir", str(tmp_path / "test_run_plots"),
-        "--workload", "demo",
+        "--workload", "demo", "--prompt-format", "raw",
         "--num-prompts", "2",
         "--iterations", "1",
         "--arrival", "closed",

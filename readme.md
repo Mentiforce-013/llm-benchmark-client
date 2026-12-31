@@ -36,6 +36,20 @@ On PowerShell activate with `. .\.venv\Scripts\Activate.ps1`. After installation
 
 Open `runs/demo/summary.md` first. Check success counts and token coverage, then inspect `requests.jsonl` for slow or failed requests. A response with no visible text is recorded as a failure. Token counts come from server usage. Missing counts stay unknown. The optional server metrics CSV preserves label sets. Inspect changes in cumulative counters over the run.
 
+## Check the eight demo prompts
+
+The TinyLlama Chat demo renders each prompt as one user turn with an assistant generation cue. Other models and workloads default to raw text. For a local chat checkpoint pass `--prompt-format chat`. To investigate early stops use `--prompt-format raw`. The client sends `temperature=0` in both modes.
+
+```bash
+python -m llm_bench --preflight-only --verify-token-ids --workload demo \
+  --prompt-format chat --tokenizer-revision fe8a4ea1ffedaf415f4da2f062534de366a451e6 \
+  --max-tokens 128 --outdir runs/check
+```
+
+This command requires the matching [scheduler server](https://github.com/Mentiforce-013/llm-scheduler-server/pull/1) and a locally available or downloadable tokenizer. Check `runs/check/preflight.json`. Each distinct input must produce visible text. The ID check compares the server tokenizer with the client and checks the actual prompt usage. It is mandatory in the managed portfolio and matrix workflows. For a standalone endpoint without `/v1/tokenize` omit `--verify-token-ids`.
+
+Every sweep probes each new input before measurement. Probes warm the runtime and do not enter measured request counts or metrics. Use `--preflight` for a single timed run. The summary records format, temperature and input fingerprints. Strict reports reject failed requests, missing probe evidence and mismatched controls.
+
 ## Compare offered loads
 
 ```bash

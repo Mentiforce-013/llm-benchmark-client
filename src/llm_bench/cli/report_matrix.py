@@ -38,6 +38,10 @@ def _build_base_client_flags(spec: Dict[str, object]) -> Dict[str, object]:
         "api-url": c["api_url"],
         "metrics-url": c["metrics_url"],
         "model": c["model"],
+        "prompt-format": c.get("prompt_format", "auto"),
+        "tokenizer": c.get("tokenizer"),
+        "tokenizer-revision": c.get("tokenizer_revision"),
+        "verify-token-ids": True,
         "workload": c["workload"],
         "workload-file": c.get("workload_file"),
         "dataset-split": c.get("dataset_split"),
@@ -165,6 +169,8 @@ def validate_sweep(rates, repeats, horizon, warmup, cooldown):
 def run(args):
     spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
     controls = spec["fairness_controls"]
+    if controls.get("temperature", 0) != 0:
+        raise ValueError("Comparisons require greedy decoding with temperature 0")
     # The public plan and experiment manifest contain these URLs verbatim.
     for key in ("api_url", "metrics_url"):
         url = urlsplit(controls[key])

@@ -268,6 +268,59 @@ def test_unmatched_traffic_controls_block_deltas(tmp_path):
     assert not (tmp_path / "report" / "rq3_custom_vs_vllm_deltas.csv").exists()
 
 
+@pytest.mark.parametrize("key,value", [("input_ids_sha256", "other"), ("temperature", 1),
+                                       ("prompt_format", "chat"), ("chat_template_sha256", "different")])
+def test_report_rejects_mismatched_model_inputs(tmp_path, key, value):
+    from llm_bench.analysis.mlsys_report import build_parser
+    custom = _create_mode_artifacts(tmp_path, "custom_dynamic")
+    vllm = _create_mode_artifacts(tmp_path, "vllm")
+    summary = vllm / "lambda1.0_rep0" / "summary.json"
+    data = json.loads(summary.read_text(encoding="utf-8"))
+    data[key] = value
+    summary.write_text(json.dumps(data), encoding="utf-8")
+    args = build_parser().parse_args([
+        "--mode", f"custom_dynamic={custom}", "--mode", f"vllm={vllm}",
+        "--outdir", str(tmp_path / "report"), "--no-plots",
+    ])
+    with pytest.raises(ValueError, match=f"Unmatched {key}"):
+        run(args)
+
+
+def test_clean_report_refuses_measured_failures(tmp_path):
+    from llm_bench.analysis.mlsys_report import build_parser
+    custom = _create_mode_artifacts(tmp_path, "custom_dynamic")
+    directory = custom / "lambda1.0_rep0"
+    path = directory / "summary.json"
+    data = json.loads(path.read_text())
+    data.update(requests_total=2, requests_failed=1)
+    path.write_text(json.dumps(data))
+    (directory / "requests.csv").write_text("request_id\none\ntwo\n")
+    (directory / "requests.jsonl").write_text('{"request_id":"one"}\n{"request_id":"two"}\n')
+    args = build_parser().parse_args([
+        "--mode", f"custom_dynamic={custom}", "--allow-missing-vllm", "--require-clean-validation",
+        "--outdir", str(tmp_path / "report"), "--no-plots",
+    ])
+    with pytest.raises(RuntimeError, match="1 failed requests"):
+        run(args)
+    assert not (tmp_path / "report" / "rq1_mode_comparison.csv").exists()
+
+
+def test_missing_or_failed_prompt_probe_blocks_validation(tmp_path):
+    custom = _create_mode_artifacts(tmp_path, "custom_dynamic")
+    directory = custom / "lambda1.0_rep0"
+    path = directory / "summary.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.update(preflight=True, distinct_inputs=1, verify_token_ids=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert not validate_mode_artifacts("custom_dynamic", custom)[1]
+    item = dict(prompt_sha256="one", ids_verified=True, error_type="EmptyCompletion")
+    for error, expected in [("EmptyCompletion", False), (None, True)]:
+        item["error_type"] = error
+        (directory / "preflight.json").write_text(json.dumps(
+            dict(inputs=[item], checked=1, failed=0)), encoding="utf-8")
+        assert validate_mode_artifacts("custom_dynamic", custom)[1] == expected
+
+
 def test_empty_or_truncated_records_fail_validation(tmp_path):
     custom = _create_mode_artifacts(tmp_path, "custom_dynamic")
     (custom / "lambda1.0_rep0" / "requests.csv").write_text("request_id\n", encoding="utf-8")

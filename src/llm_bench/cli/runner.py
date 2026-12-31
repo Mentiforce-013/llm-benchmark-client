@@ -25,6 +25,7 @@ from pathlib import Path
 import pandas as pd
 from llm_bench.cli.parser import build_parser, prepare_run
 from llm_bench.loadgen.workload import load_prompts
+from llm_bench.loadgen.preflight import render, probe
 from llm_bench.loadgen.client import VLLMClient
 from llm_bench.telemetry.poller import KV_KEYS_CANDIDATES, MetricsPoller
 from llm_bench.analysis.metrics import percentiles, per_bin_summary
@@ -68,8 +69,10 @@ async def _setup_run_components(args, ctx):
     if not prompts:
         raise ValueError("No prompts matched this workload and length range")
     sem = asyncio.Semaphore(args.max_concurrent)
-    client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id, args.retry_attempts)
-    return prompts, sem, client
+    prompts, ids, args.input_controls = render(args, prompts)
+    client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id, args.retry_attempts,
+                        add_special_tokens=args.input_controls["add_special_tokens"])
+    return prompts, ids, client
 
 async def _start_telemetry_watchers(args):
     """
@@ -297,6 +300,9 @@ def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggre
         "seed": args.seed,
         "num_prompts": args.num_prompts,
         "actual_num_prompts": len(prompts),
+        **args.input_controls,
+        "preflight": bool(args.sweep or args.preflight or args.verify_token_ids),
+        "verify_token_ids": args.verify_token_ids,
         "prompt_token_window": [args.min_prompt_toks, args.max_prompt_toks]
         if args.workload in {"file", "wikitext", "lambada"} else None,
         "dataset_split": args.dataset_split if args.workload in {"wikitext", "lambada"} else None,
@@ -375,14 +381,18 @@ async def _run(ctx):
     11. Writes final JSON and Markdown summary reports.
     """
     args = ctx.args
-    prompts, sem, client = await _setup_run_components(args, ctx)
-
-    metrics_poller = await _start_telemetry_watchers(args)
-
+    prompts, ids, client = await _setup_run_components(args, ctx)
     try:
-        results, timing = await _execute_load_test(args, prompts, client)
+        if args.sweep or args.preflight or args.preflight_only or args.verify_token_ids:
+            await probe(client, prompts, ids, args, ctx.outdir, getattr(args, "_probe_cache", {}))
+            if args.preflight_only:
+                return
+        metrics_poller = await _start_telemetry_watchers(args)
+        try:
+            results, timing = await _execute_load_test(args, prompts, client)
+        finally:
+            server_df = await _stop_telemetry_watchers(metrics_poller)
     finally:
-        server_df = await _stop_telemetry_watchers(metrics_poller)
         await client.aclose()
 
     _persist_request_data(ctx, results)
@@ -413,8 +423,16 @@ def main():
     """
     parser = build_parser()
     args = parser.parse_args()
+    try:
+        _dispatch(parser, args)
+    except ValueError as error:
+        parser.error(str(error))
 
+
+def _dispatch(parser, args):
     if args.sweep:
+        if args.preflight_only:
+            parser.error("--preflight-only checks one prompt pool. Remove --sweep.")
         if args.arrival != "poisson":
             parser.error("--sweep requires --arrival poisson")
         # Run multiple experiments

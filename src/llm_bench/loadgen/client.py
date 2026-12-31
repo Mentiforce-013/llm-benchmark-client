@@ -16,12 +16,19 @@ class BackendClient(Protocol):
 
 class VLLMClient:
     def __init__(self, api_url: str, api_key: str, model: str, semaphore: asyncio.Semaphore,
-                 run_id: str, retry_attempts: int = 1):
+                 run_id: str, retry_attempts: int = 1, *, add_special_tokens: bool = True):
         self.client = AsyncOpenAI(base_url=api_url, api_key=api_key, max_retries=retry_attempts - 1)
         self.model = model
         self.sem = semaphore
         self.run_id = run_id
         self.in_flight = 0
+        self.add_special_tokens = add_special_tokens
+
+    async def tokenize(self, prompt: str) -> list[int]:
+        result = await self.client.post("/tokenize", cast_to=dict[str, object], body={
+            "model": self.model, "prompt": prompt, "add_special_tokens": self.add_special_tokens,
+        })
+        return result["tokens"]
 
     async def send(self, prompt: str, prompt_id: int, max_tokens: int,
                    *, arrival_ts: float | None = None) -> RequestRecord:
@@ -39,8 +46,9 @@ class VLLMClient:
                 rec.sent_ts = time.perf_counter()
                 stream = await self.client.completions.create(
                     model=self.model, prompt=prompt, max_tokens=max_tokens, stream=True,
-                    # A final usage-only chunk may have an empty choices list.
-                    extra_body={"stream_options": {"include_usage": True}},
+                    temperature=0,
+                    extra_body={"stream_options": {"include_usage": True},
+                                "add_special_tokens": self.add_special_tokens},
                 )
                 async with stream as chunks:
                     async for chunk in chunks:

@@ -18,6 +18,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--metrics-url", default="http://127.0.0.1:8000/metrics")
     p.add_argument("--api-key", default="EMPTY")
     p.add_argument("--model", default="TinyLlama/TinyLlama-1.1B-Chat-v1.0")
+    p.add_argument("--prompt-format", choices=["auto", "raw", "chat"], default="auto",
+                   help="Auto uses chat for the TinyLlama Chat demo and raw otherwise")
+    p.add_argument("--tokenizer", help="Tokenizer ID or local directory, defaults to the model")
+    p.add_argument("--tokenizer-revision", help="Pin the template and input tokenizer")
+    p.add_argument("--preflight", action="store_true", help="Check every distinct prompt before a single run")
+    p.add_argument("--preflight-only", action="store_true", help="Check the prompt pool and exit without a benchmark")
+    p.add_argument("--verify-token-ids", action="store_true",
+                   help="Require /v1/tokenize and matching prompt usage during preflight")
     p.add_argument("--iterations", type=int, default=10)
     p.add_argument("--max-concurrent", type=int, default=32)
     p.add_argument("--max-tokens", type=int, default=128)
