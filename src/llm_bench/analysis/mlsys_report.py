@@ -131,6 +131,72 @@ def _run_dir(outdir, rate, repeat):
     return outdir / f"lambda{float(rate)}_rep{int(repeat)}"
 
 
+_BATCH_COUNTERS = {
+    "release_count": "batch_size_count",
+    "released_requests": "batch_size_sum",
+    "generate_calls": "tensor_batch_size_count",
+    "tensor_rows": "tensor_batch_size_sum",
+    "prompt_truncations": "prompt_truncations_total",
+    # Independent histogram of the number of model calls in each release.
+    "observed_releases": "generate_calls_per_release_count",
+    "observed_calls": "generate_calls_per_release_sum",
+}
+
+
+def _batch_deltas(path: Path, total: int, failed: int) -> dict:
+    """Scrapes contain cumulative counters which can span many consecutive runs."""
+    try:
+        samples = pd.read_csv(path).rename(columns=lambda col: col.removeprefix("batching_scheduler_"))
+    except (OSError, ValueError):
+        return {"coverage": "unavailable"}
+    if not set(_BATCH_COUNTERS.values()).intersection(samples.columns):
+        return {"coverage": "unavailable"}
+
+    deltas = {}
+    for field, key in _BATCH_COUNTERS.items():
+        if key not in samples or len(samples) < 2:
+            continue
+        series = pd.to_numeric(samples[key], errors="coerce")
+        created = key.rsplit("_", 1)[0] + "_created"
+        if created in samples and samples[created].nunique(dropna=False) != 1:
+            continue  # Server restarted even if the counter has already caught up.
+        if (not np.isfinite(series).all() or (series < 0).any()
+                or (series % 1 != 0).any() or not series.is_monotonic_increasing):
+            continue
+        deltas[field] = int(series.iloc[-1]) - int(series.iloc[0])
+
+    releases = deltas.pop("observed_releases", None)
+    calls = deltas.pop("observed_calls", None)
+    complete = (
+        failed == 0 and total > 0
+        and deltas.get("released_requests") == deltas.get("tensor_rows") == total
+        and releases == deltas.get("release_count") and calls == deltas.get("generate_calls")
+        and 0 < (releases or 0) <= (calls or 0) <= total
+        and deltas.get("prompt_truncations", total + 1) <= total
+    )
+    return {**deltas, "coverage": "complete" if complete else "partial"}
+
+
+def batch_execution(modes: List[ModeSweep], vllm_mode_id: str = "vllm") -> pd.DataFrame:
+    columns = ["mode_id", "lambda_rps", "repeat", "requests_total", "requests_failed",
+               "release_count", "released_requests", "generate_calls", "tensor_rows",
+               "prompt_truncations", "coverage"]
+    rows = []
+    for mode in modes:
+        if mode.mode_id in {"vllm", vllm_mode_id}:
+            continue
+        for rate, repeat in mode.raw[["lambda_rps", "repeat"]].itertuples(index=False, name=None):
+            directory = _run_dir(mode.outdir, rate, repeat)
+            summary = json.loads((directory / ARTIFACTS.summary_json).read_text(encoding="utf-8"))
+            total, failed = summary["requests_total"], summary["requests_failed"]
+            rows.append({
+                "mode_id": mode.mode_id, "lambda_rps": rate, "repeat": repeat,
+                "requests_total": total, "requests_failed": failed,
+                **_batch_deltas(directory / ARTIFACTS.server_metrics_csv, total, failed),
+            })
+    return pd.DataFrame(rows, columns=columns).convert_dtypes()
+
+
 def _check_records(run_dir: Path, summary: dict):
     """Catch empty placeholders and dropped records before comparing measurements."""
     total = summary["requests_total"]
@@ -479,6 +545,14 @@ def write_markdown_summary(
          if not rq3.empty else rq3_note or "No RQ3 data."), "",
         "All reported timings come from client records. Server telemetry remains separate.",
     ]
+    if (outdir / "batch_execution.csv").is_file():
+        lines.extend([
+            "", "## Custom server batch execution", "",
+            "[Per-run counter deltas](batch_execution.csv) span the first through last scrape "
+            "of the whole run, including warmup and drain. Only use rows marked `complete` "
+            "for comparisons. Partial or unavailable telemetry can miss requests. "
+            "Matching totals assume no other traffic used the server.",
+        ])
     if figures:
         lines.extend(["", "## Figures", "", "Error bars show one sample standard deviation across repeats.", ""])
         lines.extend(f"![{label}]({file})\n" for label, file in figures)
@@ -552,6 +626,7 @@ def run(args: argparse.Namespace) -> None:
     rq1.to_csv(outdir / "rq1_mode_comparison.csv", index=False)
     sat.to_csv(outdir / "rq2_saturation_points.csv", index=False)
     rq3.to_csv(outdir / "rq3_custom_vs_vllm_deltas.csv", index=False)
+    batch_execution(loaded_modes, args.vllm_mode_id).to_csv(outdir / "batch_execution.csv", index=False)
 
     figures = []
     if not args.no_plots:

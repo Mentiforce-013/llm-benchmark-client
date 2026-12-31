@@ -9,6 +9,8 @@ import pytest
 
 from llm_bench.analysis.mlsys_report import (
     RQ3_OUTPUT_COLUMNS,
+    batch_execution,
+    load_mode_sweep,
     run,
     detect_saturation_points,
     parse_mode_arg,
@@ -208,6 +210,45 @@ def test_run_allows_missing_vllm(tmp_path):
 
     summary_text = (outdir / "mlsys_report_summary.md").read_text(encoding="utf-8")
     assert "RQ3 skipped" in summary_text
+    assert "[Per-run counter deltas](batch_execution.csv)" in summary_text
+    batch = pd.read_csv(outdir / "batch_execution.csv")
+    assert batch.coverage.tolist() == ["unavailable", "unavailable"]
+    assert batch.generate_calls.isna().all()
+
+
+def test_batch_execution_uses_deltas_and_skips_vllm(tmp_path):
+    path = _create_mode_artifacts(tmp_path, "custom_naive")
+    mode = load_mode_sweep("custom_naive", path)
+    vllm = load_mode_sweep("vllm", path)
+    run_dir = path / "lambda1.0_rep0"
+    summary = dict(requests_total=5, requests_failed=0)
+    counters = pd.DataFrame({
+        "batch_size_count": [8, 9, 10], "batch_size_sum": [16, 19, 21],
+        "tensor_batch_size_count": [8, 10, 11], "tensor_batch_size_sum": [16, 19, 21],
+        "generate_calls_per_release_count": [8, 9, 10], "generate_calls_per_release_sum": [8, 10, 11],
+        "prompt_truncations_total": [2, 2, 3],
+    })
+
+    def measure(frame):
+        (run_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        frame.add_prefix("batching_scheduler_").to_csv(run_dir / "server_metrics_timeseries.csv", index=False)
+        batch = batch_execution([mode, vllm])
+        assert batch.mode_id.tolist() == ["custom_naive", "custom_naive"]
+        return batch.iloc[0]
+
+    row = measure(counters)
+    assert row.coverage == "complete"
+    assert (row.release_count, row.released_requests, row.generate_calls,
+            row.tensor_rows, row.prompt_truncations) == (2, 5, 3, 5, 1)
+    reset = measure(counters.assign(batch_size_count=[8, 0, 10]))
+    assert reset.coverage == "partial" and pd.isna(reset.release_count)
+    assert measure(counters.assign(batch_size_created=[11, 11, 12])).coverage == "partial"
+    assert measure(counters.drop(columns="prompt_truncations_total")).coverage == "partial"
+    assert measure(counters.assign(batch_size_sum=[16, None, 21])).coverage == "partial"
+    assert measure(counters.assign(tensor_batch_size_sum=[16, 19, 20])).coverage == "partial"
+    assert measure(counters.assign(generate_calls_per_release_sum=[8, 9, 10])).coverage == "partial"
+    summary["requests_failed"] = 1
+    assert measure(counters).coverage == "partial"
 
 
 def test_unmatched_traffic_controls_block_deltas(tmp_path):
