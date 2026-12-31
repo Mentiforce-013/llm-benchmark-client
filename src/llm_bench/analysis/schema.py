@@ -38,7 +38,7 @@ REQUESTS_COLUMNS: Final[Sequence[str]] = (
     "prompt_tokens",
     "completion_tokens",
     "total_tokens",
-    # Timestamps (client-side, seconds since epoch)
+    # Timestamps (client-side monotonic seconds)
     "sent_ts",
     "first_token_ts",
     "completion_ts",
@@ -54,6 +54,11 @@ REQUESTS_COLUMNS: Final[Sequence[str]] = (
     "finish_reason",
     "error_type",
     "concurrency_at_arrival",
+    "arrival_ts",
+    "client_wait_s",
+    "arrival_latency_s",
+    "prompt_tokens_source",
+    "completion_tokens_source",
 )
 
 # Optional columns that may be present in server metrics (not part of RequestRecord)

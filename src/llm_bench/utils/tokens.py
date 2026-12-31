@@ -35,7 +35,7 @@ def count_tokens(text: str, model: Optional[str] = None, backend: Optional[str] 
         return len(enc.encode(text))
 
     # HF path if model is specified
-    if model and AutoTokenizer:
+    if model:
         tok = _get_hf_tokenizer(model)
         return len(tok(text).input_ids)
 

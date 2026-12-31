@@ -11,14 +11,22 @@ This module wires together:
 It does NOT implement server-side batching or scheduling.
 """
 
-import asyncio, os
+import asyncio
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+from importlib.metadata import version
+import json
+import math
+import os
+import platform
+import time
 from pathlib import Path
 import pandas as pd
-import numpy as np, time
 from llm_bench.cli.parser import build_parser, prepare_run
 from llm_bench.loadgen.workload import load_prompts
 from llm_bench.loadgen.client import VLLMClient
-from llm_bench.telemetry.poller import MetricsPoller
+from llm_bench.telemetry.poller import KV_KEYS_CANDIDATES, MetricsPoller
 from llm_bench.analysis.metrics import percentiles, per_bin_summary
 from llm_bench.analysis.plots import build_throughput_latency_windows, generate_benchmark_plots
 from llm_bench.analysis.reports import write_json, write_jsonl, write_requests_csv, write_markdown_summary
@@ -28,11 +36,9 @@ from llm_bench.analysis.schema import (
     coerce_thr_lat_dtypes,
     coerce_server_metrics_dtypes,
 )
-# Token counting is now handled client-side in RequestRecord creation
-# from llm_bench.utils.tokens import count_tokens  # Not needed for client.send() anymore
 from llm_bench.loadgen.arrival_patterns import poisson_item_stream, closed_loop_tasks
 from llm_bench.loadgen.records import RequestRecord
-from llm_bench.version import SCHEMA_VERSION
+from llm_bench.version import PROJECT_VERSION, SCHEMA_VERSION
 
 from .sweep import run_sweep
 
@@ -40,6 +46,14 @@ async def _setup_run_components(args, ctx):
     """
     Sets up prompts, client, semaphore, and token counter for a benchmark run.
     """
+    if any(not math.isfinite(value) or value <= 0 for value in (
+            args.max_concurrent, args.max_tokens, args.retry_attempts, args.iterations,
+            args.window_s, args.metrics_interval)):
+        raise ValueError("Concurrency, token count, attempts, iterations and intervals must be positive")
+    if min(args.horizon_s, args.request_budget, args.warmup_s, args.cooldown_s) < 0:
+        raise ValueError("Run lengths and request budget cannot be negative")
+    if args.arrival == "poisson" and not (args.horizon_s or args.request_budget):
+        raise ValueError("Poisson runs require a horizon or request budget")
     prompts = load_prompts(
         mode=args.workload,
         workload_file=args.workload_file,
@@ -51,8 +65,10 @@ async def _setup_run_components(args, ctx):
         model=getattr(args, "model", None),
         backend=getattr(args, "backend", None),
     )
+    if not prompts:
+        raise ValueError("No prompts matched this workload and length range")
     sem = asyncio.Semaphore(args.max_concurrent)
-    client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id)
+    client = VLLMClient(args.api_url, args.api_key, args.model, sem, ctx.run_id, args.retry_attempts)
     return prompts, sem, client
 
 async def _start_telemetry_watchers(args):
@@ -66,47 +82,59 @@ async def _start_telemetry_watchers(args):
     metrics_poller.start()
     return metrics_poller
 
+@dataclass(frozen=True)
+class RunTiming:
+    start: float
+    cutoff: float
+    end: float
+
+
 async def _execute_load_test(args, prompts, client):
-    """
-    Client-side load test execution.
-
-    Semantics:
-    - Arrival timing is controlled by arrival patterns (closed_loop_tasks or
-    poisson_item_stream).
-    - Concurrency is limited ONLY by an asyncio.Semaphore inside VLLMClient.
-    - The client does NOT implement batching or scheduling; the server (vLLM)
-    is responsible for those concerns.
-    """
+    """Stop arrivals at the configured boundary and drain outstanding work."""
     tasks = []
-    wall_start = pd.Timestamp.utcnow().timestamp()
-
+    start = time.perf_counter()
     if args.arrival == "closed":
-        async for task in closed_loop_tasks(
-            prompts=prompts,
-            iterations=args.iterations,
-            client=client,
-            max_tokens=args.max_tokens,
+        pending = set()
+        async for task in closed_loop_tasks(prompts, args.iterations, client, args.max_tokens):
+            tasks.append(task)
+            pending.add(task)
+            if len(pending) >= args.max_concurrent:
+                _, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+    else:
+        async for prompt, pid in poisson_item_stream(
+            prompts, rate=args.lambda_rps, horizon_s=args.horizon_s,
+            request_budget=args.request_budget, seed=args.seed, start=start,
         ):
-            tasks.append(task)
-    elif args.arrival == "poisson":
+            tasks.append(asyncio.create_task(client.send(
+                prompt, pid, args.max_tokens, arrival_ts=time.perf_counter()
+            )))
 
-        item_iter = poisson_item_stream(
-        prompts,
-        rate=args.lambda_rps,
-        horizon_s=args.horizon_s if args.horizon_s > 0 else None,
-        request_budget=args.request_budget if args.request_budget > 0 else None,
-        seed=args.seed,
-        )
-
-        # SIMPLIFIED: No batching simulation - server handles batching
-        async for p, pid in item_iter:
-            task = asyncio.create_task(client.send(p, pid, args.max_tokens))
-            tasks.append(task)
-
+    cutoff = time.perf_counter()
+    if args.arrival == "poisson" and args.horizon_s:
+        cutoff = min(cutoff, start + args.horizon_s)
     results = await asyncio.gather(*tasks)
+    end = time.perf_counter()
+    return results, RunTiming(start, end if args.arrival == "closed" else cutoff, end)
 
-    wall_end = pd.Timestamp.utcnow().timestamp()
-    return results, wall_start, wall_end
+
+def _measurement_summary(results, df, timing, args):
+    """Only completions inside the observation window contribute to steady rates."""
+    low = timing.start + args.warmup_s
+    high = timing.cutoff - args.cooldown_s
+    steady = df[(df["completion_ts"] >= low) & (df["completion_ts"] < high)]
+    return {
+        "start_ts": timing.start,
+        "arrival_cutoff_ts": timing.cutoff,
+        "arrival_duration_s": timing.cutoff - timing.start,
+        "drain_s": timing.end - timing.cutoff,
+        "outstanding_at_cutoff": sum(r.completion_ts >= timing.cutoff for r in results),
+        "steady_duration_s": max(0.0, high - low),
+        "steady_requests_ok": len(steady),
+        "steady_req_per_s": len(steady) / (high - low) if high > low else None,
+        "steady_lat_p95": percentiles(steady["total_latency_s"])["p95"],
+        "steady_ttft_p95": percentiles(steady["ttft_s"])["p95"],
+    }
+
 
 async def _stop_telemetry_watchers(metrics_poller):
     """
@@ -134,11 +162,11 @@ def _process_results_to_dataframes(results):
     """
     Converts raw request results into DataFrames for successful and errored requests.
     """
-    df = pd.DataFrame([r.__dict__ for r in results if not r.error_type])
+    df = pd.DataFrame([r.__dict__ for r in results if not r.error_type], columns=RequestRecord.csv_columns())
     err_df = pd.DataFrame([r.__dict__ for r in results if r.error_type])
     return df, err_df
 
-def _calculate_throughput_latency_windows(df, args, ctx):
+def _calculate_throughput_latency_windows(df, args, ctx, timing):
     """
     Computes and saves paired throughput and latency statistics over time windows.
     """
@@ -147,7 +175,9 @@ def _calculate_throughput_latency_windows(df, args, ctx):
         window_s=args.window_s,
         warmup_s=float(args.warmup_s),
         cooldown_s=float(args.cooldown_s),
-        min_points_per_bucket=5
+        min_points_per_bucket=1,
+        start_ts=timing.start,
+        cutoff_ts=timing.cutoff,
     )
     pairs = coerce_thr_lat_dtypes(pairs)
     paths = artifact_paths(Path(ctx.outdir))
@@ -176,8 +206,10 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
     total_req = len(results)
     ok_req = len(df)
     total_completion_tokens = int(df["completion_tokens"].sum()) if ok_req and "completion_tokens" in df.columns else 0
-    req_per_s = ok_req / wall_seconds if wall_seconds > 0 else float("nan")
-    tok_per_s = total_completion_tokens / wall_seconds if wall_seconds > 0 else float("nan")
+    if ok_req and df["completion_tokens"].isna().any():
+        total_completion_tokens = None
+    req_per_s = ok_req / wall_seconds if wall_seconds > 0 else None
+    tok_per_s = total_completion_tokens / wall_seconds if wall_seconds > 0 and total_completion_tokens is not None else None
 
     # Client-side latency metrics (from RequestRecord)
     ttft = percentiles(df["ttft_s"] if "ttft_s" in df.columns else pd.Series([], dtype=float))
@@ -185,7 +217,7 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
     lat = percentiles(df["total_latency_s"] if "total_latency_s" in df.columns else pd.Series([], dtype=float))
 
     # Server metrics (from Prometheus scraping)
-    kv_agg = {}
+    server_agg = {}
     server_csv_path = None
     gpu_util_mean = None
     gpu_util_max = None
@@ -193,13 +225,14 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
 
     if server_df is not None and not server_df.empty:
         server_df = coerce_server_metrics_dtypes(server_df)
-        server_csv_path = str(artifact_paths(Path(ctx.outdir))["server_metrics"])
-        server_df.to_csv(server_csv_path, index=False)
         for k in server_df.columns:
             if k == "t": continue
             s = server_df[k].dropna()
             if len(s) == 0: continue
-            kv_agg[k] = {"mean": float(s.mean()), "max": float(s.max())}
+            server_agg[k] = {"mean": float(s.mean()), "max": float(s.max()), "samples": len(s)}
+        if server_agg:
+            server_csv_path = str(artifact_paths(Path(ctx.outdir))["server_metrics"])
+            server_df.to_csv(server_csv_path, index=False)
 
         # Extract GPU metrics from server_df (if available)
         if 'gpu_utilization_percent' in server_df.columns:
@@ -224,7 +257,13 @@ def _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx):
         "tpot": tpot,
         "lat": lat,
         # Server metrics (from Prometheus scraping)
-        "kv_agg": kv_agg,
+        "server_agg": server_agg,
+        "client_wait": percentiles(df.get("client_wait_s", pd.Series(dtype=float))),
+        "arrival_latency": percentiles(df.get("arrival_latency_s", pd.Series(dtype=float))),
+        "token_sources": {
+            name: dict(Counter(df.get(f"{name}_source", [])))
+            for name in ("prompt_tokens", "completion_tokens")
+        },
         "server_csv_path": server_csv_path,
         "gpu_util_mean": gpu_util_mean,
         "gpu_util_max": gpu_util_max,
@@ -241,12 +280,39 @@ def _generate_per_bin_summary(df, ctx):
         per_bin.to_csv(per_bin_path, index=False)
     return per_bin, per_bin_path
 
-def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggregates):
+def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggregates, prompts, measurement):
     """
     Assembles and writes the final JSON and Markdown summary reports.
     """
+    metrics = summary_aggregates["server_agg"]
+    cache = {name: data for name, data in metrics.items() if name.split("{")[0] in KV_KEYS_CANDIDATES}
     summary = {
         "schema_version": SCHEMA_VERSION,
+        "versions": {
+            "python": platform.python_version(),
+            "llm_bench": PROJECT_VERSION,
+            **{name: version(name) for name in ("openai", "numpy", "pandas", "transformers")},
+        },
+        "workload": args.workload,
+        "seed": args.seed,
+        "num_prompts": args.num_prompts,
+        "actual_num_prompts": len(prompts),
+        "prompt_token_window": [args.min_prompt_toks, args.max_prompt_toks]
+        if args.workload in {"file", "wikitext", "lambada"} else None,
+        "dataset_split": args.dataset_split if args.workload in {"wikitext", "lambada"} else None,
+        "prompt_pool_sha256": hashlib.sha256(json.dumps(prompts, ensure_ascii=False).encode()).hexdigest(),
+        "arrival": args.arrival,
+        "lambda_rps": args.lambda_rps if args.arrival == "poisson" else None,
+        "horizon_s": args.horizon_s,
+        "request_budget": args.request_budget,
+        "retry_attempts": args.retry_attempts,
+        "warmup_s": args.warmup_s,
+        "cooldown_s": args.cooldown_s,
+        "window_s": args.window_s,
+        "metrics_interval_s": args.metrics_interval,
+        "token_sources": summary_aggregates["token_sources"],
+        "plots": summary_aggregates["plots"],
+        **measurement,
         "run_id": ctx.run_id,
         "outdir": ctx.outdir,
         "api_url": args.api_url,
@@ -268,13 +334,13 @@ def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggre
             "ttft_s": summary_aggregates["ttft"],
             "tpot_s": summary_aggregates["tpot"],
             "total_latency_s": summary_aggregates["lat"],
+            "client_wait_s": summary_aggregates["client_wait"],
+            "arrival_latency_s": summary_aggregates["arrival_latency"],
         },
-        "server_metrics": {
-            # Server metrics are available via server_csv_path and kv_agg
-            # queue_s and service_s are server-side and not part of RequestRecord
-        },
-        "kv_metrics_present": sorted(list(summary_aggregates["kv_agg"].keys())),
-        "kv_metrics_aggregates": summary_aggregates["kv_agg"],
+        "server_metrics": metrics,
+        "telemetry_available": bool(metrics),
+        "kv_metrics_present": sorted(cache),
+        "kv_metrics_aggregates": cache,
         "server_metrics_csv": summary_aggregates["server_csv_path"],
         "requests_jsonl": str(artifact_paths(Path(ctx.outdir))["requests_jsonl"]),
         "requests_csv": str(artifact_paths(Path(ctx.outdir))["requests_csv"]),
@@ -286,7 +352,7 @@ def _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggre
         str(artifact_paths(Path(ctx.outdir))["summary_md"]),
         summary,
         per_bin if not per_bin.empty else pd.DataFrame(),
-        have_plots=not args.no_plots
+        have_plots=bool(summary["plots"])
     )
     return summary
 
@@ -314,25 +380,27 @@ async def _run(ctx):
     metrics_poller = await _start_telemetry_watchers(args)
 
     try:
-        results, wall_start, wall_end = await _execute_load_test(args, prompts, client)
-        server_df = await _stop_telemetry_watchers(metrics_poller)
+        results, timing = await _execute_load_test(args, prompts, client)
     finally:
+        server_df = await _stop_telemetry_watchers(metrics_poller)
         await client.aclose()
 
     _persist_request_data(ctx, results)
     df, err_df = _process_results_to_dataframes(results)
 
-    pairs = _calculate_throughput_latency_windows(df, args, ctx)
+    pairs = _calculate_throughput_latency_windows(df, args, ctx, timing)
 
     # Compute aggregates and per-bin summaries
-    wall_seconds = wall_end - wall_start
+    wall_seconds = timing.end - timing.start
     summary_aggregates = _compute_summary_aggregates(results, df, wall_seconds, server_df, ctx)
     per_bin, per_bin_path = _generate_per_bin_summary(df, ctx)
     summary_aggregates["per_bin_path"] = per_bin_path # Store for final summary
 
-    generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args)
+    summary_aggregates["plots"] = generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args)
 
-    _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggregates)
+    measurement = _measurement_summary(results, df, timing, args)
+    return _write_final_reports(ctx, args, wall_seconds, err_df, per_bin, summary_aggregates,
+                                prompts, measurement)
 
 def main():
     """
@@ -347,6 +415,8 @@ def main():
     args = parser.parse_args()
 
     if args.sweep:
+        if args.arrival != "poisson":
+            parser.error("--sweep requires --arrival poisson")
         # Run multiple experiments
         lambdas = args.sweep_lambdas or [args.lambda_rps]
         repeats = args.sweep_repeats

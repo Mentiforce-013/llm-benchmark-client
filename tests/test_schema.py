@@ -64,9 +64,9 @@ class TestArtifactPaths:
         assert paths["plots_dir"].is_relative_to(outdir) or str(paths["plots_dir"]).startswith(str(outdir))
         assert paths["plot_ttft_vs_prompt"].is_relative_to(paths["plots_dir"])
 
-    def test_absolute_paths(self):
+    def test_absolute_paths(self, tmp_path):
         """Absolute outdir should produce absolute paths."""
-        outdir = Path("/absolute/path/to/runs/test")
+        outdir = tmp_path / "runs" / "test"
         paths = artifact_paths(outdir)
         
         assert paths["requests_jsonl"].is_absolute()

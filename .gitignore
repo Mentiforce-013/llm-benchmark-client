@@ -75,3 +75,7 @@ Thumbs.db
 .aider*
 *.exe
 *.lnk
+
+# Local experiment outputs
+/report_runs/
+/report_runs_dev/

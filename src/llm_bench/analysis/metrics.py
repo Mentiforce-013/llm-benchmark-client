@@ -36,6 +36,7 @@ def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
     bins = [0, 8, 16, 32, 64, 128, 256, 512, 999999]
     labels = ["(0,8]","(8,16]","(16,32]","(32,64]","(64,128]","(128,256]","(256,512]","512+"]
     df = df.copy()
+    df["prompt_tokens"] = pd.to_numeric(df["prompt_tokens"], errors="coerce")
     df["prompt_len_bin"] = pd.cut(df["prompt_tokens"], bins=bins, labels=labels, include_lowest=True)
     per_bin = (
         df.groupby("prompt_len_bin", observed=True)
@@ -45,7 +46,7 @@ def per_bin_summary(df: pd.DataFrame) -> pd.DataFrame:
               ttft_s_mean=("ttft_s","mean"),
               tpot_s_mean=("tpot_s","mean"),
               latency_s_mean=("total_latency_s","mean"),
-              completion_tokens_sum=("completion_tokens","sum"),
+              completion_tokens_sum=("completion_tokens", lambda x: x.sum(min_count=len(x))),
           )
           .reset_index()
     )

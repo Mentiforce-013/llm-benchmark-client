@@ -16,6 +16,7 @@ dependencies = [
   "matplotlib",
   "tiktoken",
   "openai>=1.30.0",
+  "prometheus-client>=0.20",
   "nvidia-ml-py",
   "datasets>=2.18.0",
   "transformers"
@@ -26,17 +27,17 @@ test = [
   "pytest",
   "pytest-asyncio",
   "pytest-mock",
-  "pytest-httpx"
+  "pytest-httpx>=0.34"
 ]
 
 [project.urls]
-"Homepage" = "https://github.com/Mentiforce-013/LLMQueueScheduler"
-"Bug Tracker" = "https://github.com/Mentiforce-013/LLMQueueScheduler/issues"
+"Homepage" = "https://github.com/Mentiforce-013/llm-benchmark-client"
+"Bug Tracker" = "https://github.com/Mentiforce-013/llm-benchmark-client/issues"
 
 [project.scripts]
 llm-bench = "llm_bench.cli.runner:main" 
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["llm_bench"]
+include = ["llm_bench", "llm_bench.*"]
 exclude = ["runs", "old_versions"]

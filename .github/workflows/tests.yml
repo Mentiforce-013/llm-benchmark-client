@@ -1,0 +1,37 @@
+name: CPU tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HF_HUB_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]" "pandas<3" "transformers>=4.56,<5" "pytest-httpx==0.35.0" "openai>=1.109,<2"
+      - name: Run offline tests
+        run: python -m pytest -q
+      - name: Smoke test the installed wheel outside the checkout
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          llm-bench --help
+          python -m llm_bench.cli.portfolio_run --help
+          python -m llm_bench.cli.report_matrix --help
+          python -m llm_bench.analysis.mlsys_report --help

@@ -256,7 +256,7 @@ class TestPoissonItemStream:
         prompts = ["prompt1", "prompt2"]
         items = []
         
-        async for item in poisson_item_stream(prompts, rate=100.0, request_budget=5):
+        async for item in poisson_item_stream(prompts, rate=100.0, request_budget=5, seed=42):
             items.append(item)
         
         assert len(items) == 5
@@ -267,7 +267,7 @@ class TestPoissonItemStream:
         prompts = ["prompt1"]
         items = []
         
-        async for item in poisson_item_stream(prompts, rate=1000.0, horizon_s=0.01):
+        async for item in poisson_item_stream(prompts, rate=1000.0, horizon_s=0.01, seed=42):
             items.append(item)
         
         # Should stop after horizon_s
@@ -279,7 +279,7 @@ class TestPoissonItemStream:
         prompts = ["prompt1", "prompt2"]
         items = []
         
-        async for item in poisson_item_stream(prompts, rate=100.0, request_budget=5):
+        async for item in poisson_item_stream(prompts, rate=100.0, request_budget=5, seed=42):
             items.append(item)
         
         # Should cycle through prompts
@@ -293,7 +293,7 @@ class TestPoissonItemStream:
         prompts = ["prompt1"]
         items = []
         
-        async for item in poisson_item_stream(prompts, rate=100.0, request_budget=5):
+        async for item in poisson_item_stream(prompts, rate=100.0, request_budget=5, seed=42):
             items.append(item)
         
         pids = [pid for _, pid in items]
@@ -323,12 +323,12 @@ class TestPoissonItemStream:
         
         # High rate
         items_high = []
-        async for item in poisson_item_stream(prompts, rate=1000.0, horizon_s=0.01):
+        async for item in poisson_item_stream(prompts, rate=1000.0, horizon_s=0.01, seed=42):
             items_high.append(item)
         
         # Low rate
         items_low = []
-        async for item in poisson_item_stream(prompts, rate=10.0, horizon_s=0.01):
+        async for item in poisson_item_stream(prompts, rate=10.0, horizon_s=0.01, seed=42):
             items_low.append(item)
         
         # High rate should produce more items in same time window
@@ -354,21 +354,15 @@ class TestPoissonItemStream:
         """With fixed numpy seed, should be deterministic."""
         prompts = ["prompt1", "prompt2"]
         
-        np.random.seed(42)
         items1 = []
-        async for item in poisson_item_stream(prompts, rate=10.0, request_budget=5):
+        async for item in poisson_item_stream(prompts, rate=10.0, request_budget=5, seed=42):
             items1.append(item)
         
-        np.random.seed(42)
         items2 = []
-        async for item in poisson_item_stream(prompts, rate=10.0, request_budget=5):
+        async for item in poisson_item_stream(prompts, rate=10.0, request_budget=5, seed=42):
             items2.append(item)
         
-        # With same seed, should get same sequence (but timing may differ)
-        # At minimum, pids should match
-        pids1 = [pid for _, pid in items1]
-        pids2 = [pid for _, pid in items2]
-        assert pids1 == pids2
+        assert items1 == items2
 
 
 class TestClosedLoopTasks:
@@ -512,36 +506,18 @@ class TestCountTokens:
         count = count_tokens("")
         assert count == 0
 
-    def test_backend_vllm_uses_tiktoken_if_available(self):
-        """backend='vllm' should use tiktoken if available."""
-        text = "Hello world"
-        try:
-            count = count_tokens(text, backend="vllm")
-            assert isinstance(count, int)
-            assert count > 0
-        except RuntimeError:
-            # tiktoken not available, skip
-            pytest.skip("tiktoken not available")
-
-    def test_backend_openai_uses_tiktoken_if_available(self):
-        """backend='openai' should use tiktoken if available."""
-        text = "Hello world"
-        try:
-            count = count_tokens(text, backend="openai")
-            assert isinstance(count, int)
-            assert count > 0
-        except RuntimeError:
-            pytest.skip("tiktoken not available")
+    @pytest.mark.parametrize("backend", ["vllm", "openai"])
+    def test_uses_tiktoken_without_downloading_vocab(self, backend):
+        with patch("llm_bench.utils.tokens._get_tiktoken") as get_encoding:
+            get_encoding.return_value.encode.return_value = [17, 8]
+            assert count_tokens("Hello world", backend=backend) == 2
+            get_encoding.return_value.encode.assert_called_once_with("Hello world")
 
     def test_model_specified_uses_hf_tokenizer_if_available(self):
-        """model specified should use HF tokenizer if available."""
-        text = "Hello world"
-        try:
-            count = count_tokens(text, model="gpt2")
-            assert isinstance(count, int)
-            assert count > 0
-        except RuntimeError:
-            pytest.skip("transformers not available")
+        with patch("llm_bench.utils.tokens._get_hf_tokenizer") as get_tokenizer:
+            get_tokenizer.return_value.return_value.input_ids = [12, 13, 8]
+            assert count_tokens("Hello world", model="gpt2") == 3
+            get_tokenizer.assert_called_once_with("gpt2")
 
     def test_fallback_whitespace_split(self):
         """Should fall back to whitespace split if tokenizers unavailable."""
@@ -562,7 +538,9 @@ class TestCountTokens:
     def test_different_backend_different_result(self):
         """Different backend/model may produce different results."""
         text = "Hello world"
-        count1 = count_tokens(text, backend="vllm")
+        with patch("llm_bench.utils.tokens._get_tiktoken") as encoding:
+            encoding.return_value.encode.return_value = [1, 2, 3]
+            count1 = count_tokens(text, backend="vllm")
         count2 = count_tokens(text)  # Fallback
         
         # Results may differ, but both should be valid integers

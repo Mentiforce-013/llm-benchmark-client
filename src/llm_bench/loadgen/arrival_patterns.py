@@ -44,7 +44,7 @@ async def closed_loop_tasks(
 
 
 async def poisson_item_stream(
-    prompts, rate, horizon_s=None, request_budget=None, seed=None
+    prompts, rate, horizon_s=None, request_budget=None, seed=None, *, start=None
 ):
     """
     Generate (prompt, pid) tuples according to Poisson arrival process.
@@ -63,27 +63,21 @@ async def poisson_item_stream(
     Yields:
         tuple: (prompt_text, prompt_id) for each arrival
     """
-    if seed is not None:
-        np.random.seed(seed)
-
-    start = time.perf_counter()
-    count = 0
+    if not prompts or not np.isfinite(rate) or rate <= 0:
+        raise ValueError("Poisson traffic requires prompts and a positive rate")
+    rng = np.random.default_rng(seed)
+    start = time.perf_counter() if start is None else start
+    # Absolute deadlines prevent sleep and dispatch overhead accumulating as drift.
+    offset = 0.0
     pid = 0
-    n_prompts = len(prompts)
-
-    while True:
-        if horizon_s and (time.perf_counter() - start) >= horizon_s:
+    while not request_budget or pid < request_budget:
+        offset += rng.exponential(scale=1.0 / rate)
+        if horizon_s and offset >= horizon_s:
+            await asyncio.sleep(max(0.0, start + horizon_s - time.perf_counter()))
             break
-        if request_budget and count >= request_budget:
-            break
-
-        inter_arrival = np.random.exponential(scale=1.0 / rate)
-        await asyncio.sleep(inter_arrival)
-
-        prompt_idx = np.random.randint(0, n_prompts)
-        yield (prompts[prompt_idx], pid)
+        await asyncio.sleep(max(0.0, start + offset - time.perf_counter()))
+        yield prompts[rng.integers(len(prompts))], pid
         pid += 1
-        count += 1
 
 
 async def poisson_request_stream(
@@ -114,30 +108,5 @@ async def poisson_request_stream(
     Yields:
         asyncio.Task: Task for each request according to Poisson process
     """
-    if seed is not None:
-        np.random.seed(seed)
-
-    start = time.perf_counter()
-    count = 0
-    pid = 0
-    n_prompts = len(prompts)
-
-    while True:
-        if horizon_s and (time.perf_counter() - start) >= horizon_s:
-            break
-        if request_budget and count >= request_budget:
-            break
-
-        inter_arrival = np.random.exponential(scale=1.0 / rate)
-        await asyncio.sleep(inter_arrival)
-
-        prompt_idx = np.random.randint(0, n_prompts)
-        p = prompts[prompt_idx]
-        task = asyncio.create_task(
-            client.send(p, pid, max_tokens)
-        )
-        yield task
-
-        pid += 1
-        count += 1
-
+    async for prompt, pid in poisson_item_stream(prompts, rate, horizon_s, request_budget, seed):
+        yield asyncio.create_task(client.send(prompt, pid, max_tokens))

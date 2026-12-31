@@ -152,7 +152,7 @@ async def test_end_to_end_closed_loop(httpx_mock: HTTPXMock, tmp_run_ctx, tmp_pa
             headers={"Content-Type": "text/event-stream"}
         )
     
-    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST")
+    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST", is_reusable=True)
     
     # Mock /metrics endpoint
     metrics_text = make_prometheus_metrics(kv_cache_ratio=0.75, gpu_util=85.0, gpu_mem_mb=12000.0)
@@ -204,6 +204,7 @@ async def test_end_to_end_closed_loop(httpx_mock: HTTPXMock, tmp_run_ctx, tmp_pa
     with open(paths["summary_json"]) as f:
         summary = json.load(f)
     
+    assert summary["requests_ok"] == 2
     assert summary["throughput_req_per_s"] > 0, "Throughput should be > 0"
     assert summary["throughput_tok_per_s"] > 0, "Token throughput should be > 0"
     assert "client_request_metrics" in summary
@@ -232,7 +233,7 @@ async def test_metrics_scraping(httpx_mock: HTTPXMock, tmp_run_ctx, tmp_path):
         sse_bytes = make_sse_streaming_response_bytes(["test"], prompt_tokens=5, completion_tokens=1)
         return httpx.Response(200, content=sse_bytes, headers={"Content-Type": "text/event-stream"})
     
-    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST")
+    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST", is_reusable=True)
     
     # Mock /metrics with specific values
     metrics_text = make_prometheus_metrics(kv_cache_ratio=0.85, gpu_util=90.0, gpu_mem_mb=15000.0)
@@ -264,17 +265,17 @@ async def test_metrics_scraping(httpx_mock: HTTPXMock, tmp_run_ctx, tmp_path):
     # Validate server metrics CSV has expected columns
     server_df = pd.read_csv(paths["server_metrics"])
     assert "t" in server_df.columns, "Time column should exist"
-    # Check for parsed metrics (MetricsPoller parses Prometheus text)
-    # Note: MetricsPoller looks for specific KV_KEYS_CANDIDATES
-    # We should see vllm_kv_cache_usage_ratio if it's in the candidate list
+    assert server_df["vllm_kv_cache_usage_ratio"].eq(0.85).all()
+    assert server_df["gpu_utilization_percent"].eq(90.0).all()
     
     # Validate summary.json has server metrics
     with open(paths["summary_json"]) as f:
         summary = json.load(f)
     
-    # GPU metrics should be populated if MetricsPoller parsed them correctly
-    # Note: MetricsPoller looks for specific column names in the parsed DataFrame
-    assert "kv_metrics_aggregates" in summary
+    assert summary["gpu_peak_memory_mb"] == 15000.0
+    assert summary["gpu_util_mean_pct"] == 90.0
+    assert summary["telemetry_available"]
+    assert summary["kv_metrics_present"] == ["vllm_kv_cache_usage_ratio"]
     assert "server_metrics_csv" in summary
     assert summary["server_metrics_csv"] is not None
 
@@ -388,7 +389,7 @@ async def test_plots_disabled(httpx_mock: HTTPXMock, tmp_run_ctx, tmp_path):
         sse_bytes = make_sse_streaming_response_bytes(["test"], prompt_tokens=5, completion_tokens=1)
         return httpx.Response(200, content=sse_bytes, headers={"Content-Type": "text/event-stream"})
     
-    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST")
+    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST", is_reusable=True)
     
     metrics_text = make_prometheus_metrics()
     
@@ -435,6 +436,9 @@ async def test_plots_enabled(httpx_mock: HTTPXMock, tmp_path):
         "--metrics-interval", "0.1",
     ])
     ctx = prepare_run(args)
+    stale = Path(ctx.outdir) / "plots" / "old_run.png"
+    stale.parent.mkdir()
+    stale.write_bytes(b"old")
     
     # Mock endpoints
     async def streaming_handler(request: httpx.Request):
@@ -442,7 +446,7 @@ async def test_plots_enabled(httpx_mock: HTTPXMock, tmp_path):
         sse_bytes = make_sse_streaming_response_bytes(["test"], prompt_tokens=5, completion_tokens=1)
         return httpx.Response(200, content=sse_bytes, headers={"Content-Type": "text/event-stream"})
     
-    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST")
+    httpx_mock.add_callback(streaming_handler, url="http://test-server/v1/completions", method="POST", is_reusable=True)
     
     metrics_text = make_prometheus_metrics()
     
@@ -463,6 +467,12 @@ async def test_plots_enabled(httpx_mock: HTTPXMock, tmp_path):
     # Validate plot files exist and are non-empty
     paths = artifact_paths(Path(ctx.outdir))
     assert paths["plots_dir"].exists(), "Plots directory should exist"
+    report = paths["summary_md"].read_text(encoding="utf-8")
+    assert "tpot_vs_prompt_len.png" not in report  # one output token per response
+    assert "old_run.png" not in report
+    for file in paths["plots_dir"].glob("*.png"):
+        if file != stale:
+            assert f"](plots/{file.name})" in report
     
     # Check expected plot files (may not all exist depending on data)
     plot_files = [

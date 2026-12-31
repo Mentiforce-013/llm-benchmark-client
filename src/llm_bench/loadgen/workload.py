@@ -1,26 +1,22 @@
 from typing import List, Optional
-from datasets import load_dataset
-from datasets.utils.logging import set_verbosity_info, set_verbosity_debug, set_verbosity_warning
-from transformers import AutoTokenizer
 import random
 import pathlib
 
 from llm_bench.utils.tokens import count_tokens
 
-set_verbosity_info()
-# set_verbosity_debug()
-# set_verbosity_warning
 
 def _sample_by_token_window(
     texts: List[str],
     n: int,
     min_tokens: int,
     max_tokens: int,
-    seed: int
+    seed: int,
+    model: Optional[str] = None,
+    backend: Optional[str] = None,
 ) -> List[str]:
     rnd = random.Random(seed)
     pool = [t.strip() for t in texts if t and t.strip()]
-    pool = [t for t in pool if min_tokens <= count_tokens(t) <= max_tokens]
+    pool = [t for t in pool if min_tokens <= count_tokens(t, model, backend) <= max_tokens]
     rnd.shuffle(pool)
     return pool[:n]
 
@@ -56,7 +52,8 @@ def _load_mixed_prompts(num_prompts: int, seed: int) -> List[str]:
     )
 
 def _load_file_prompts(
-    path: str, num_prompts: int, min_prompt_toks: int, max_prompt_toks: int, seed: int
+    path: str, num_prompts: int, min_prompt_toks: int, max_prompt_toks: int, seed: int,
+    model: Optional[str] = None, backend: Optional[str] = None,
 ) -> List[str]:
     """Loads prompts from a specified file, filtering by token length."""
     if not path:
@@ -64,7 +61,7 @@ def _load_file_prompts(
     
     text = pathlib.Path(path).read_text(encoding="utf-8")
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    return _sample_by_token_window(lines, num_prompts, min_prompt_toks, max_prompt_toks, seed)
+    return _sample_by_token_window(lines, num_prompts, min_prompt_toks, max_prompt_toks, seed, model, backend)
 
 def _load_dataset_prompts(
     dataset_name: str,
@@ -73,17 +70,21 @@ def _load_dataset_prompts(
     num_prompts: int,
     min_prompt_toks: int,
     max_prompt_toks: int,
-    seed: int
+    seed: int,
+    model: Optional[str] = None,
+    backend: Optional[str] = None,
 ) -> List[str]:
     """Loads prompts from a Hugging Face dataset, filtering and shuffling."""
+    from datasets import load_dataset
+
     print(f"[INFO] Loading {dataset_name} split='{dataset_split}' (this may take a while)...", flush=True)
     if dataset_config:
         ds = load_dataset(dataset_name, dataset_config, split=dataset_split)
     else:
         ds = load_dataset(dataset_name, split=dataset_split)
-    ds = ds.filter(lambda x: min_prompt_toks <= count_tokens(x["text"]) <= max_prompt_toks)
+    ds = ds.filter(lambda x: min_prompt_toks <= count_tokens(x["text"], model, backend) <= max_prompt_toks)
     ds = ds.shuffle(seed=seed) # important to shuffle before selecting / avoids bias
-    return [x["text"] for x in ds.select(range(num_prompts))]
+    return [x["text"] for x in ds.select(range(min(num_prompts, len(ds))))]
 
 
 def load_prompts(
@@ -142,11 +143,11 @@ def load_prompts(
     elif mode == "mixed":
         candidates = _load_mixed_prompts(num_prompts, seed)
     elif mode == "file":
-        candidates = _load_file_prompts(workload_file, num_prompts, min_prompt_toks, max_prompt_toks, seed)
+        candidates = _load_file_prompts(workload_file, num_prompts, min_prompt_toks, max_prompt_toks, seed, model, backend)
     elif mode == "wikitext":
-        candidates = _load_dataset_prompts("wikitext", "wikitext-103-v1", dataset_split or "train", num_prompts, min_prompt_toks, max_prompt_toks, seed)
+        candidates = _load_dataset_prompts("wikitext", "wikitext-103-v1", dataset_split or "train", num_prompts, min_prompt_toks, max_prompt_toks, seed, model, backend)
     elif mode == "lambada":
-        candidates = _load_dataset_prompts("lambada", None, dataset_split or "test", num_prompts, min_prompt_toks, max_prompt_toks, seed)
+        candidates = _load_dataset_prompts("lambada", None, dataset_split or "test", num_prompts, min_prompt_toks, max_prompt_toks, seed, model, backend)
     else:
         raise ValueError(f"Unknown workload mode: {mode}")
     

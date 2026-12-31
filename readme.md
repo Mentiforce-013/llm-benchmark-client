@@ -1,135 +1,70 @@
-# LLM Benchmark Harness
+# Benchmark streaming LLM inference
 
-This project provides a comprehensive benchmarking tool for Large Language Models (LLMs), primarily designed to assess the performance of vLLM-based inference servers under various load conditions. It simulates diverse request patterns, collects detailed performance metrics, and generates rich reports and visualizations.
+Measure how long a request waits on the client, how soon the server returns visible text and how many requests finish under load. Generate Poisson traffic or run a fixed number of iterations against an OpenAI-compatible completions endpoint. Compare schedulers using the same seeds and prompt pool.
 
-## Client Semantics
+[Workspace and results](https://github.com/infinitedive/LLMQueueBenchmark) · [Inference server](https://github.com/Mentiforce-013/llm-scheduler-server) · [Timing code](src/llm_bench/loadgen/client.py) · [Report validation](src/llm_bench/analysis/mlsys_report.py)
 
-This repository is a **client-side load generator and analysis harness**.
+## Read a request
 
-- It generates request arrivals (closed-loop or Poisson).
-- It sends those requests to a remote LLM server via HTTP.
-- It records client-side timestamps and derives client-side latencies (TTFT, TPOT, total latency).
-- It scrapes server `/metrics` for GPU + KV-cache telemetry and server-side metrics (queue time, service time).
-- It aggregates results into CSV/JSON/plots for offline analysis.
+Suppose a request waits 150 ms for a client slot, receives its first visible text 40 ms after dispatch and finishes 110 ms after dispatch. The same request has four useful measurements.
 
-It does **not**:
-- Implement server-side batching or scheduling.
-- Derive server-side metrics (queue time, service time) from client-side observations.
+| Field | Example | What it tells you |
+|---|---:|---|
+| `client_wait_s` | 0.150 | How long the client held the request before SDK dispatch |
+| `ttft_s` | 0.040 | Time from dispatch until the first non-whitespace text |
+| `total_latency_s` | 0.110 | Time from dispatch until the stream ends |
+| `arrival_latency_s` | 0.260 | Total time including local wait |
 
-Client-side metrics (from RequestRecord):
-- `sent_ts`: when the client sends the request
-- `first_token_ts`: when the first token arrives (for TTFT calculation)
-- `completion_ts`: when the response completes (for total latency calculation)
-- `ttft_s`: time-to-first-token (derived: first_token_ts - sent_ts)
-- `total_latency_s`: end-to-end latency (derived: completion_ts - sent_ts)
-- `tpot_s`: time per output token (derived from generation time and token count)
+These illustrative values show why the concurrency cap matters. A client backlog can grow even if dispatch latency stays flat. Server queue and service durations come from separate Prometheus series.
 
-Server-side metrics (from Prometheus scraping):
-- Queue time, service time, GPU metrics, KV-cache metrics
+## Try one run
 
-## Key Features
-
-*   **Flexible Workloads**: Supports a variety of prompt sources including predefined demo prompts, short/long/mixed synthetic prompts, file-based prompts, and prompts sampled from open datasets like WikiText and LAMBADA.
-*   **Load Generation**: Implements both closed-loop (fixed iterations per prompt) and open-loop (Poisson arrival process) request generation strategies to simulate different traffic patterns.
-*   **Detailed Performance Metrics**: Automatically collects critical client-side metrics for each request, such as Time to First Token (TTFT), Time per Output Token (TPOT), and total end-to-end latency. Server-side metrics (queuing time, service time) are available via Prometheus scraping.
-*   **System Telemetry**: Scrapes Prometheus-style server metrics endpoints (including KV cache and GPU-related series when exported) and correlates telemetry with run summaries.
-*   **Comprehensive Reporting**: Generates raw request logs in JSONL and CSV formats, aggregated summary reports in JSON and Markdown, and per-prompt-length bin summaries.
-*   **Advanced Visualization**: Produces a suite of plots including latency vs. prompt length, Cumulative Distribution Functions (CDFs) for TTFT and total latency, server metrics time-series, throughput vs. latency scatter plots, and capacity curves for sweep experiments.
-*   **Sweep Capabilities**: Enables running multiple experiments across a range of request rates (λ requests/second) and repetitions, aggregating results to analyze system capacity and performance envelopes.
-
-## Project Structure
-
-*   `llm_bench/loadgen/records.py`: Defines the `RequestRecord` dataclass for storing per-request metrics with OpenAI-style usage and timing semantics.
-*   `llm_bench/loadgen/client.py`: Contains `VLLMClient` responsible for sending requests to the LLM API and streaming responses, recording client-side timestamps.
-*   `llm_bench/loadgen/workload.py`: Responsible for loading and generating prompts based on specified modes (e.g., "demo", "wikitext", "file").
-*   `llm_bench/loadgen/arrival_patterns.py`: Implements arrival pattern generators (closed-loop, Poisson) for load testing.
-*   `llm_bench/cli/parser.py`: Handles command-line argument parsing and the initialization of `RunContext` for each benchmark execution.
-*   `llm_bench/cli/runner.py`: The main orchestration logic for a single benchmark run, managing workload generation, client interactions, metric collection, and report generation.
-*   `llm_bench/cli/sweep.py`: Manages the execution of multiple benchmark runs as part of a sweep, aggregating results across different load parameters.
-*   `llm_bench/analysis/metrics.py`: Contains utility functions for calculating statistical percentiles and summarizing performance metrics by prompt token length bins.
-*   `llm_bench/analysis/plots.py`: Implements all plotting functions to visualize benchmark results and system telemetry.
-*   `llm_bench/analysis/reports.py`: Provides functions for writing various types of reports, including JSON, JSONL, CSV, and Markdown summaries.
-*   `llm_bench/analysis/schema.py`: Defines canonical request schema (`REQUESTS_COLUMNS`) and artifact naming conventions.
-*   `llm_bench/telemetry/poller.py`: Contains `MetricsPoller` class for scraping server-side Prometheus metrics.
-
-## Installation
-
-### Option 1: Install as a Package (Recommended)
-
-Install the package in editable mode so you can run it from anywhere:
+Use Python 3.10+ and a streaming server that exposes `POST /v1/completions`. Set the model to the ID returned by `GET /v1/models`. The demo uses eight built-in prompts and needs no dataset download.
 
 ```bash
-cd llm-benchmark-client
-source .venv/bin/activate  # or activate your venv
-pip install -e .
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+llm-bench --api-url http://127.0.0.1:8000/v1 \
+  --metrics-url http://127.0.0.1:8000/metrics \
+  --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 \
+  --workload demo --arrival poisson --lambda-rps 2 \
+  --horizon-s 30 --max-concurrent 16 --max-tokens 32 --outdir runs/demo
 ```
 
-After installation, you can run benchmarks using:
+On PowerShell activate with `. .\.venv\Scripts\Activate.ps1`. After installation, `python -m llm_bench` and `llm-bench` use the same CLI. For an offline toy model and a two-scheduler demonstration, follow the [workspace guide](https://github.com/infinitedive/LLMQueueBenchmark).
+
+Open `runs/demo/summary.md` first. Check success counts and token coverage, then inspect `requests.jsonl` for slow or failed requests. A response with no visible text is recorded as a failure. Token counts come from server usage. Missing counts stay unknown. The optional server metrics CSV preserves label sets. Inspect changes in cumulative counters over the run.
+
+## Compare offered loads
 
 ```bash
-llm-bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
+python -m llm_bench --arrival poisson --workload demo --seed 42 \
+  --sweep --sweep-lambdas 1 2 4 --sweep-repeats 3 \
+  --horizon-s 60 --warmup-s 5 --cooldown-s 5 --outdir sweep_runs/demo
 ```
 
-### Option 2: Run Without Installation
+Each rate uses seeds 42, 43 and 44 here. Keep those seeds and the other controls fixed across modes. For closed-loop runs use `--arrival closed --iterations 5`. For filtered prompts use `--workload file --workload-file prompts.txt` with a tokenizer accessible to the client. The demo ignores token-length filters.
 
-If you don't want to install the package, you can run it directly as a module:
+- `sweep_raw.csv` has one row per rate and repeat. Compare `steady_req_per_s` with offered load, `outstanding_at_cutoff` and `drain_s`.
+- `sweep_summary.csv` reports mean and sample standard deviation across repeats. The mean of per-run p95s differs from a pooled p95.
+- `capacity_curve.png` shows achieved whole-run throughput against dispatch latency, with labels for the offered rate. Use the comparison report for steady-window results.
+
+With the [sibling server](https://github.com/Mentiforce-013/llm-scheduler-server) and its own installed `.venv`, preview the managed naive and dynamic workflow. Remove `--dry-run` to launch both in sequence. Use a fresh output path for each comparison.
 
 ```bash
-cd llm-benchmark-client
-source .venv/bin/activate  # or activate your venv
-python -m llm_bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
+python -m llm_bench.cli.portfolio_run --dry-run
+python -m llm_bench.cli.report_matrix --spec ../docs/operations/ml-sys-report-spec.dev.json --dry-run
+python -m llm_bench.analysis.mlsys_report --help
 ```
 
-**Note:** When running without installation, ensure you're in the `llm-benchmark-client` directory or have the `src/` directory in your Python path.
+**Schema 2.0** moves the start of TTFT and total latency to dispatch and requires visible text for success. Older timing series include local wait. Keep them in separate comparisons. Full-run throughput includes drain. Steady throughput counts successful completions in the observation window after removing warmup and cooldown.
 
-## How to Run
-
-**Example: Running a demo workload with Poisson arrivals:**
+## Development
 
 ```bash
-# If installed:
-llm-bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
-
-# Or without installation:
-python -m llm_bench --api-url http://localhost:8000/v1 --model TinyLlama/TinyLlama-1.1B-Chat-v1.0 --lambda-rps 5.0 --horizon-s 120 --max-concurrent 64 --workload demo --outdir my_benchmark_run
+python -m pip install -e ".[test]"
+python -m pytest -q
 ```
 
-This command will:
-*   Target an LLM API at `http://localhost:8000/v1`.
-*   Use `TinyLlama/TinyLlama-1.1B-Chat-v1.0` as the model.
-*   Generate requests at an average rate of 5 requests per second (Poisson arrival).
-*   Run for 120 seconds.
-*   Allow up to 64 concurrent requests.
-*   Use prompts from the "demo" workload.
-*   Save all outputs (CSV, JSON, plots, Markdown report) to the `my_benchmark_run` directory.
-
-Refer to `llm-bench --help` or `python -m llm_bench --help` for a full list of available arguments and options.
-
-## Artifact Outputs
-
-Each run writes a self-contained output directory (default: `runs/<run_id>`). Key files:
-
-- `requests.jsonl`: one JSON record per request (see `RequestRecord` fields).
-- `requests.csv`: same records as CSV for analysis in pandas/Excel.
-- `summary.json`: aggregate metrics (throughput, percentiles, request counts, KV/cache stats if available).
-- `summary.md`: human-readable report with tables and plot links.
-- `per_bin_summary.csv`: aggregates by prompt length bins.
-- `throughput_latency_timeseries.csv`: windowed throughput/latency time series.
-- `server_metrics_timeseries.csv`: scraped `/metrics` time series (if enabled).
-- `plots/`: latency-vs-prompt, CDFs, throughput/latency, KV cache plots.
-
-Sweep runs (when `--sweep` is used) write an aggregate directory (default: `sweep_runs/`):
-
-- `sweep_raw.csv`: one row per (λ, repeat) run, including throughput, total latency p50/p95/p99, and TTFT/TPOT mean/p50/p95/p99.
-- `sweep_summary.csv`: mean/std per λ across repeats for those metrics.
-- `capacity_curve.png`: capacity curve plot derived from sweep summary.
-- `lambda{λ}_rep{r}/`: per-run artifacts as listed above.
-
-## Random Prompt Selection and Poisson Arrival
-
-When using Poisson arrivals (`--arrival poisson`), inter-arrival times follow an exponential distribution (Poisson process). Prompt selection is randomized per arrival and is reproducible when `--seed` is set.
-
-Key points:
-- `--seed` seeds the RNG used for Poisson inter-arrival timing and per-request prompt selection.
-- Prompt lists are shuffled deterministically during workload preparation, then sampled randomly for each Poisson arrival.
-- Closed-loop arrivals (`--arrival closed`) iterate deterministically through prompts.
+Start in [load generation](src/llm_bench/loadgen), [telemetry](src/llm_bench/telemetry), [CLI orchestration](src/llm_bench/cli) or [analysis](src/llm_bench/analysis). Generated request files contain prompts and outputs. Review them locally before sharing.
