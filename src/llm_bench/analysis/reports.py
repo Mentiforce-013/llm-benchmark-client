@@ -1,9 +1,8 @@
-import json, csv, os
+import csv
+import json
+from pathlib import Path
 from typing import List, Dict
 import pandas as pd
-
-import pandas as pd
-from llm_bench.analysis.metrics import percentiles
 
 
 def write_json(path: str, obj: Dict):
@@ -59,53 +58,65 @@ def write_markdown_summary(path: str, summary: Dict, per_bin: pd.DataFrame, have
 
     No explicit return value. The Markdown report is saved to disk.
     """
-    def fmt4(m):
-        if not m or m.get("mean") is None: return "n/a"
-        return f"mean={m['mean']:.4f}, p50={m['p50']:.4f}, p95={m['p95']:.4f}, p99={m['p99']:.4f}"
-    lines = []
-    lines.append(f"# LLM Benchmark Summary")
-    lines.append(f"- Output dir: `{summary['outdir']}`")
-    lines.append(f"- Run ID: `{summary['run_id']}`")
-    lines.append(f"- Model: `{summary['model']}`")
-    lines.append(f"- API URL: `{summary['api_url']}`")
-    lines.append(f"- Iterations/prompt: {summary['iterations_per_prompt']}")
-    lines.append(f"- Max concurrent: {summary['max_concurrent']}")
-    lines.append(f"- Max tokens: {summary['max_tokens']}")
-    lines.append(f"- Wall time: {summary['wall_seconds']:.3f} s")
-    lines.append(f"- Requests: {summary['requests_ok']}/{summary['requests_total']} ok ({summary['requests_failed']} failed)")
-    lines.append(f"- Completion tokens total: {summary['completion_tokens_total']}")
-    lines.append(f"- Throughput: {summary['throughput_req_per_s']:.3f} req/s, {summary['throughput_tok_per_s']:.3f} tok/s")
-    if summary.get("gpu_peak_memory_mb") is not None:
-        lines.append(f"- GPU peak memory (NVML): {summary['gpu_peak_memory_mb']} MB")
-    if summary.get("gpu_util_mean_pct") is not None:
-        lines.append(f"- GPU util: mean={summary['gpu_util_mean_pct']:.1f}% max={summary['gpu_util_max_pct']:.1f}%")
-    lines.append("")
-    lines.append("## Client Request Metrics (from RequestRecord)")
-    lines.append(f"**TTFT (s):** {fmt4(summary['client_request_metrics']['ttft_s'])}")
-    lines.append(f"**TPOT (s):** {fmt4(summary['client_request_metrics']['tpot_s'])}")
-    lines.append(f"**Total latency (s):** {fmt4(summary['client_request_metrics']['total_latency_s'])}")
-    lines.append("")
-    lines.append("## Server Metrics (from Prometheus scraping)")
-    lines.append("Note: queue_s and service_s are server-side metrics available via server metrics CSV.")
-    if summary.get("kv_metrics_present"):
-        lines.append("\n## KV-cache (from `/metrics`) — mean / peak")
-        for k, v in sorted(summary["kv_metrics_aggregates"].items()):
-            lines.append(f"- **{k}**: mean={v['mean']:.6f}, peak={v['max']:.6f}")
-        if summary.get("server_metrics_csv"):
-            lines.append(f"\nServer metrics time-series: `{summary['server_metrics_csv']}`")
+    def fmt(value):
+        return f"{value:.4f}" if value is not None else "n/a"
+
+    lines = [
+        "# LLM Benchmark Summary", "",
+        "| Run | Value |", "|---|---|",
+        f"| Run ID | `{summary['run_id']}` |",
+        f"| Output dir | `{summary['outdir']}` |",
+        f"| Model | `{summary['model']}` |",
+        f"| API URL | `{summary['api_url']}` |",
+        f"| Max concurrent | {summary['max_concurrent']} |",
+        f"| Max tokens | {summary['max_tokens']} |",
+        f"| Successful requests | {summary['requests_ok']} / {summary['requests_total']} |",
+        f"| Failed requests | {summary['requests_failed']} |",
+        f"| Wall time | {fmt(summary['wall_seconds'])} s |",
+        f"| Throughput including drain | {fmt(summary['throughput_req_per_s'])} req/s |",
+        f"| Output token rate | {fmt(summary['throughput_tok_per_s'])} tok/s |",
+    ]
+    if "steady_req_per_s" in summary:
+        lines.extend([
+            f"| Workload | {summary['workload']} ({summary['actual_num_prompts']} prompts) |",
+            f"| Arrival pattern | {summary['arrival']} |",
+            f"| Seed | {summary['seed']} |",
+            f"| Steady completions | {summary['steady_requests_ok']} in {fmt(summary['steady_duration_s'])} s |",
+            f"| Steady throughput | {fmt(summary['steady_req_per_s'])} req/s |",
+            f"| Outstanding at cutoff | {summary['outstanding_at_cutoff']} |",
+            f"| Drain time | {fmt(summary['drain_s'])} s |",
+        ])
+    lines.extend(["", "## Successful requests across the full run", "",
+                  "| Client measurement (s) | Mean | p50 | p95 | p99 |",
+                  "|---|---:|---:|---:|---:|"])
+    for key, label in [
+        ("client_wait_s", "Waiting for a client slot"),
+        ("ttft_s", "Dispatch to first visible text (TTFT)"),
+        ("tpot_s", "Time per output token (TPOT)"),
+        ("total_latency_s", "Dispatch to completion"),
+        ("arrival_latency_s", "Arrival to completion"),
+    ]:
+        values = summary["client_request_metrics"].get(key, {})
+        stats = " | ".join(fmt(values.get(stat)) for stat in ("mean", "p50", "p95", "p99"))
+        lines.append(f"| {label} | {stats} |")
+    if summary.get("token_sources", {}).get("completion_tokens", {}).get("missing"):
+        lines.extend(["", "Some responses omitted token usage. Output token rate is unavailable."])
+
+    lines.extend(["", "## Server telemetry", ""])
+    if summary.get("server_metrics_csv"):
+        count = len(summary.get("server_metrics", {}))
+        lines.append(f"[Inspect {count} captured series](server_metrics_timeseries.csv).")
+        if summary.get("gpu_util_mean_pct") is not None:
+            lines.append(f"Mean GPU utilization was {fmt(summary['gpu_util_mean_pct'])}%.")
+    else:
+        lines.append("No recognized server telemetry was collected.")
     if not per_bin.empty:
-        lines.append("\n## Per-bin (by prompt length tokens)")
-        lines.append(per_bin.to_markdown(index=False))
+        lines.extend(["", "## Per-bin metrics by prompt length", "", per_bin.to_markdown(index=False)])
     if have_plots:
-        lines.append("\n## Plots")
-        lines.append("- `ttft_vs_prompt_len.png`")
-        lines.append("- `tpot_vs_prompt_len.png`")
-        lines.append("- `latency_vs_prompt_len.png`")
-        lines.append("- `throughput_by_prompt_len_bin.png`")
-        lines.append("- `cdf_ttft.png`")
-        lines.append("- `cdf_total_latency.png`")
-        lines.append("- `kv_usage_ratio_over_time.png`")
-        lines.append("- `throughput_vs_latency_scatter.png`")
-        lines.append("- `throughput_latency_over_time.png`")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        lines.extend(["", "## Plots", ""])
+        plot_dir = Path(path).parent / "plots"
+        for plot in sorted(plot_dir.glob("*.png")):
+            if "plots" in summary and plot.name not in summary["plots"]:
+                continue
+            lines.append(f"- [{plot.stem.replace('_', ' ')}](plots/{plot.name})")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -5,8 +5,12 @@ Scrapes a remote server's /metrics endpoint and parses Prometheus text
 into a pandas DataFrame. This module does NOT run any server code.
 """
 
-import time, csv, threading
-from dataclasses import dataclass
+import json
+import math
+import threading
+import time
+
+from prometheus_client.parser import text_string_to_metric_families
 from typing import Optional, Dict, List
 import pandas as pd
 from urllib.request import urlopen, Request
@@ -20,32 +24,32 @@ KV_KEYS_CANDIDATES = [
 ]
 
 def parse_prometheus_text(text: str) -> Dict[str, float]:
-    """
-    Parses Prometheus-style text output into a dictionary of metric names and their float values.
-    It specifically looks for metrics relevant to vLLM KV cache usage based on a list of candidate keys.
+    """Keep a separate CSV column for each monitored metric and label set."""
+    out = {}
+    for family in text_string_to_metric_families(text):
+        for sample in family.samples:
+            name = sample.name
+            if not name.startswith(("batching_scheduler_", "gpu_", "vllm:", "vllm_")):
+                continue
+            if not math.isfinite(sample.value):
+                continue
+            if sample.labels:
+                labels = ",".join(
+                    f"{key}={json.dumps(value, ensure_ascii=False)}"
+                    for key, value in sorted(sample.labels.items())
+                )
+                name += "{" + labels + "}"
+            out[name] = sample.value
 
-    text (str): The raw text output from a Prometheus metrics endpoint.
-
-    Return (Dict[str, float]): A dictionary where keys are Prometheus metric names (from `KV_KEYS_CANDIDATES`) and values are their parsed float values.
-    """
-    out: Dict[str, float] = {}
-    for line in text.splitlines():
-        if not line or line.startswith("#"):
-            continue
-        try:
-            if "}" in line and "{" in line:
-                name = line.split("{", 1)[0].strip()
-                value = line.split("}", 1)[1].strip()
-            else:
-                parts = line.split()
-                if len(parts) < 2:
-                    continue
-                name, value = parts[0], parts[-1]
-            if name in KV_KEYS_CANDIDATES:
-                out[name] = float(value)
-        except Exception:
-            pass
+    # The custom server can export zero-initialized gauges even on CPU.
+    for group in ("memory", "utilization"):
+        flag = f"batching_scheduler_gpu_{group}_available"
+        if out.get(flag) == 0:
+            for name in list(out):
+                if name != flag and name.startswith((f"gpu_{group}_", f"batching_scheduler_gpu_{group}_")):
+                    del out[name]
     return out
+
 
 class MetricsPoller:
     def __init__(self, url: str, interval: float):
@@ -65,18 +69,22 @@ class MetricsPoller:
         No explicit return value.
         """
         start = time.perf_counter()
-        while not self._stop.is_set():
+        while True:
+            # Short runs can finish before the next periodic scrape. Capture
+            # the final counters after draining, outside the timed interval.
+            final_sample = self._stop.is_set()
             now = time.perf_counter() - start
             try:
                 req = Request(self.url, headers={"Accept": "text/plain"})
                 with urlopen(req, timeout=2.0) as r:
                     txt = r.read().decode("utf-8", errors="ignore")
                 metrics = parse_prometheus_text(txt)
-                row = {"t": now}; row.update(metrics)
-                self.rows.append(row)
+                self.rows.append({"t": now, **metrics})
             except Exception:
                 self.rows.append({"t": now})
-            time.sleep(self.interval)
+            if final_sample:
+                return
+            self._stop.wait(self.interval)
 
     def start(self):
         """
@@ -99,10 +107,10 @@ class MetricsPoller:
         """
         self._stop.set()
         if self._thr:
-            self._thr.join(timeout=2.0)
+            self._thr.join(timeout=4.1)
         if not self.rows:
             return None
-        return pd.DataFrame(self.rows)
+        return pd.DataFrame(self.rows.copy())
 
 class GPUPeakWatcher:
     def __init__(self, gpu_index=0, interval=0.2):

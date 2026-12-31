@@ -1,34 +1,36 @@
 import math
-import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from llm_bench.analysis.metrics import percentiles
 from llm_bench.analysis.schema import artifact_paths
 
 
 def generate_benchmark_plots(df, per_bin, pairs, server_df, ctx, args):
     """
-    Generates various plots from the benchmark results.
+    Return just the files written this run, even if the directory was reused.
     """
     if args.no_plots:
-        return
+        return []
 
     paths = artifact_paths(Path(ctx.outdir))
     plots_dir: Path = paths["plots_dir"]
     plots_dir.mkdir(parents=True, exist_ok=True)
+    previous = {p: p.stat().st_mtime_ns for p in plots_dir.glob("*.png")}
 
-    if not df.empty and not df[df["ttft_s"].notna()].empty:  # Ensure there's data for plots
-        plot_latency_vs_prompt(df, per_bin, plots_dir)
+    if not df.empty:
+        if not per_bin.empty:
+            plot_latency_vs_prompt(df, per_bin, plots_dir)
         plot_cdfs(df, plots_dir)
     if server_df is not None and not server_df.empty:
         plot_server_metrics(server_df, plots_dir)
-    if not pairs.empty:
+    if not pairs.empty and pairs["tok_per_s"].notna().any():
         plot_throughput_vs_latency_scatter(pairs, plots_dir, x_metric="tok_per_s", y_metric="lat_p95")
         plot_throughput_latency_over_time(pairs, plots_dir)
+    return sorted(p.name for p in plots_dir.glob("*.png")
+                  if previous.get(p) != p.stat().st_mtime_ns)
 
 def _plot_scatter_with_mean_markers(
     df: pd.DataFrame,
@@ -46,6 +48,9 @@ def _plot_scatter_with_mean_markers(
     """
     Generates and saves a scatter plot with mean markers from per-bin data.
     """
+    df = df.dropna(subset=[x_col, y_col])
+    if df.empty:
+        return
     plt.figure(figsize=(10, 6))
     plt.scatter(df[x_col], df[y_col], s=12)
     plt.xlabel(x_label)
@@ -99,6 +104,8 @@ def plot_latency_vs_prompt(df: pd.DataFrame, per_bin: pd.DataFrame, plots_dir: P
     )
 
     # Bar plot for completion throughput
+    if df["completion_tokens"].isna().any():
+        return
     per_bin_copy = per_bin.copy() # Operate on a copy to avoid modifying original per_bin
     wall_seconds = float(df["completion_ts"].max() - df["sent_ts"].min()) if not df.empty else 1.0
     per_bin_copy["throughput_tokens_per_s"] = per_bin_copy["completion_tokens_sum"] / wall_seconds
@@ -125,9 +132,10 @@ def plot_cdfs(df: pd.DataFrame, plots_dir: Path):
     ]:
         s = pd.to_numeric(df[col], errors="coerce").dropna()
         if s.empty: continue
-        xs = np.sort(s.values); ys = np.linspace(0, 1, len(xs), endpoint=True)
+        xs = np.sort(s.values)
+        ys = np.arange(1, len(xs) + 1) / len(xs)
         plt.figure(figsize=(10,6))
-        plt.plot(xs, ys)
+        plt.step(xs, ys, where="post", marker="." if len(xs) < 20 else None)
         plt.xlabel(f"{col} (seconds)"); plt.ylabel("CDF"); plt.title(title)
         plt.tight_layout(); plt.savefig(plots_dir / fname); plt.close()
 
@@ -141,13 +149,14 @@ def plot_server_metrics(server_df: pd.DataFrame, plots_dir: Path):
     No explicit return value. Plots are saved to disk.
     """
     if server_df is None or server_df.empty: return
-    ratio_key = None
-    for cand in ["vllm_gpu_kv_cache_usage_ratio", "vllm_kv_cache_usage_ratio", "vllm_kvcache_usage_ratio", "vllm:gpu_kv_cache_usage_ratio", "vllm:kv_cache_usage_ratio"]:
-        if cand in server_df.columns:
-            ratio_key = cand; break
-    if ratio_key:
+    ratio_keys = [name for name in server_df.columns
+                  if name.startswith("vllm") and name.split("{")[0].endswith(("kv_cache_usage_ratio", "kvcache_usage_ratio"))]
+    if ratio_keys:
         plt.figure(figsize=(10,6))
-        plt.plot(server_df["t"], server_df[ratio_key])
+        for name in ratio_keys:
+            plt.plot(server_df["t"], server_df[name], label=name)
+        if len(ratio_keys) > 1:
+            plt.legend(fontsize="small")
         plt.xlabel("Time (s)"); plt.ylabel("KV cache usage ratio"); plt.title("KV Cache Usage Ratio Over Time")
         plt.tight_layout(); plt.savefig(plots_dir / "kv_usage_ratio_over_time.png"); plt.close()
 
@@ -156,7 +165,8 @@ def build_throughput_latency_windows(
     window_s: float = 1.0,
     warmup_s: float = 0.0,
     cooldown_s: float = 0.0,
-    min_points_per_bucket: int = 5
+    min_points_per_bucket: int = 5,
+    *, start_ts: float | None = None, cutoff_ts: float | None = None,
 ) -> pd.DataFrame:
     """
     Aggregates per-request data into fixed-size time windows to compute paired throughput and latency statistics.
@@ -170,48 +180,44 @@ def build_throughput_latency_windows(
 
     Return (pd.DataFrame): A DataFrame with one row per valid window, containing throughput (requests/s, tokens/s) and latency percentiles (p50, p95, p99). Returns an empty DataFrame if input is invalid or no valid windows are found.
     """
-    """Return a DataFrame with one row per window and paired throughput/latency stats."""
-    if df is None or df.empty: 
-        return pd.DataFrame()
-
-    # Only successful completed requests with needed fields
-    cols_needed = {"sent_ts", "completion_ts", "total_latency_s", "completion_tokens"}
-    if not cols_needed.issubset(df.columns):
-        return pd.DataFrame()
+    columns = ["win_idx", "n", "req_per_s", "tok_per_s", "lat_p50", "lat_p95", "lat_p99", "t_start", "t_end"]
+    required = {"sent_ts", "completion_ts", "total_latency_s", "completion_tokens"}
+    if df is None or df.empty or not required.issubset(df.columns):
+        return pd.DataFrame(columns=columns)
     d = df.dropna(subset=["completion_ts", "total_latency_s"]).copy()
-    # Some servers may omit token usage; treat missing completion_tokens as 0
-    # so throughput windowing remains robust.
-    d["completion_tokens"] = pd.to_numeric(d["completion_tokens"], errors="coerce").fillna(0.0)
-
-    # Time range (perf_counter-based)
-    t0 = float(d["sent_ts"].min()) + warmup_s
-    t1 = float(d["completion_ts"].max()) - cooldown_s
+    if d.empty:
+        return pd.DataFrame(columns=columns)
+    d["completion_tokens"] = pd.to_numeric(d["completion_tokens"], errors="coerce")
+    t0 = (float(d["sent_ts"].min()) if start_ts is None else start_ts) + warmup_s
+    t1 = (float(d["completion_ts"].max()) if cutoff_ts is None else cutoff_ts) - cooldown_s
     if not np.isfinite(t0) or not np.isfinite(t1) or t1 <= t0:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=columns)
 
-    # Define fixed windows [t_i, t_i + window_s)
-    edges = np.arange(t0, t1 + window_s, window_s)
-    # Assign each row to the window of its completion time
-    d["win_idx"] = np.searchsorted(edges, d["completion_ts"].values, side="right") - 1
-    # Keep rows that fall into real windows
-    d = d[(d["win_idx"] >= 0) & (d["win_idx"] < len(edges) - 1)]
-
-    # Aggregate per window
+    # A supplied cutoff denotes an exclusive boundary. Keep the final observation
+    # for standalone calls that infer the endpoint from the data itself.
+    if cutoff_ts is not None or cooldown_s:
+        d = d[d["completion_ts"] < t1].copy()
+    d = d[d["completion_ts"] >= t0].copy()
+    if d.empty:
+        return pd.DataFrame(columns=columns)
+    d["win_idx"] = np.floor((d["completion_ts"] - t0) / window_s).astype(int)
     grp = d.groupby("win_idx")
     out = grp.agg(
         n=("total_latency_s", "count"),
-        req_per_s=("total_latency_s", lambda x: len(x) / window_s),
-        tok_per_s=("completion_tokens", lambda x: float(np.nansum(x)) / window_s),
-        lat_p50=("total_latency_s", lambda x: float(np.nanquantile(x, 0.50))),
-        lat_p95=("total_latency_s", lambda x: float(np.nanquantile(x, 0.95))),
-        lat_p99=("total_latency_s", lambda x: float(np.nanquantile(x, 0.99))),
+        tokens=("completion_tokens", lambda x: x.sum(min_count=len(x))),
+        lat_p50=("total_latency_s", "median"),
+        lat_p95=("total_latency_s", lambda x: x.quantile(.95)),
+        lat_p99=("total_latency_s", lambda x: x.quantile(.99)),
     ).reset_index()
+    out["t_start"] = t0 + out["win_idx"] * window_s
+    out["t_end"] = out["t_start"] + window_s
+    if cutoff_ts is not None:
+        out["t_end"] = out["t_end"].clip(upper=t1)
+    duration = out["t_end"] - out["t_start"]
+    out["req_per_s"] = out["n"] / duration
+    out["tok_per_s"] = out["tokens"] / duration
+    return out.loc[out["n"] >= min_points_per_bucket, columns].reset_index(drop=True)
 
-    # Attach window boundaries
-    out["t_start"] = out["win_idx"].apply(lambda i: float(edges[i]))
-    out["t_end"]   = out["win_idx"].apply(lambda i: float(edges[i+1]))
-    out = out[out["n"] >= min_points_per_bucket].reset_index(drop=True)
-    return out
 
 def plot_throughput_vs_latency_scatter(
     pairs_df: pd.DataFrame,
@@ -296,9 +302,13 @@ def plot_capacity_curve(agg_df: pd.DataFrame, outdir: str):
     thr_std = agg_df[("throughput_req_per_s","std")]
 
     plt.figure(figsize=(8,6))
-    plt.errorbar(thr, p95, xerr=thr_std, yerr=p95_std,
+    plt.errorbar(thr, p95, xerr=thr_std.fillna(0), yerr=p95_std.fillna(0),
                  fmt="o-", capsize=4, label="p95 latency")
-    plt.xlabel("Throughput (req/s)")
+    for rate, x, y in zip(lam, thr, p95):
+        if pd.notna(x) and pd.notna(y):
+            plt.annotate(f"{rate:g} offered/s", (x, y), xytext=(4, 6), textcoords="offset points")
+    plt.margins(x=.2, y=.15)
+    plt.xlabel("Completed requests/s including drain")
     plt.ylabel("p95 Latency (s)")
     plt.title("Throughput vs Latency (Capacity Curve)")
     plt.grid(True, alpha=0.3)

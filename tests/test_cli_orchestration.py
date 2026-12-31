@@ -343,8 +343,8 @@ class TestComputeSummaryAggregates:
         assert summary["gpu_peak_mb"] == pytest.approx(1500.0, abs=0.1)
         assert summary["server_csv_path"] is not None
 
-    def test_kv_agg_structure_correct(self, tmp_path):
-        """kv_agg should have correct structure."""
+    def test_server_agg_structure_correct(self, tmp_path):
+        """server_agg should have correct structure."""
         results = []
         df = pd.DataFrame()
         server_df = pd.DataFrame({
@@ -356,12 +356,12 @@ class TestComputeSummaryAggregates:
         
         summary = _compute_summary_aggregates(results, df, 1.0, server_df, ctx)
         
-        assert "metric1" in summary["kv_agg"]
-        assert summary["kv_agg"]["metric1"]["mean"] == pytest.approx(15.0, abs=0.1)
-        assert summary["kv_agg"]["metric1"]["max"] == pytest.approx(20.0, abs=0.1)
-        assert isinstance(summary["kv_agg"]["metric1"], dict)
-        assert "mean" in summary["kv_agg"]["metric1"]
-        assert "max" in summary["kv_agg"]["metric1"]
+        assert "metric1" in summary["server_agg"]
+        assert summary["server_agg"]["metric1"]["mean"] == pytest.approx(15.0, abs=0.1)
+        assert summary["server_agg"]["metric1"]["max"] == pytest.approx(20.0, abs=0.1)
+        assert isinstance(summary["server_agg"]["metric1"], dict)
+        assert "mean" in summary["server_agg"]["metric1"]
+        assert "max" in summary["server_agg"]["metric1"]
 
 
 class TestPersistRequestData:
@@ -436,6 +436,7 @@ class TestRunSweep:
         )
         lambdas = [1.0, 2.0]
         repeats = 2
+        args.seed = 42
         
         # Mock the async function - patch runner._run since it's imported inside run_all()
         async def mock_run_async(ctx):
@@ -447,6 +448,8 @@ class TestRunSweep:
                     "throughput_req_per_s": 1.0,
                     "throughput_tok_per_s": 10.0,
                     "client_request_metrics": {
+                        "ttft_s": {"mean": 0.02, "p50": 0.01, "p95": 0.02, "p99": 0.03},
+                        "tpot_s": {"mean": 0.01, "p50": 0.01, "p95": 0.02, "p99": 0.03},
                         "total_latency_s": {"p50": 0.1, "p95": 0.2, "p99": 0.3}
                     }
                 }, f)
@@ -456,6 +459,8 @@ class TestRunSweep:
             
             # Should have 2 lambdas × 2 repeats = 4 runs
             assert len(df) == 4
+            assert df.seed.tolist() == [42, 43, 42, 43]
+            assert args.seed == 42
 
     def test_each_run_gets_unique_directory(self, tmp_path):
         """Each run should get unique directory: lambda{lam}_rep{r}."""
@@ -479,6 +484,8 @@ class TestRunSweep:
                     "throughput_req_per_s": 1.0,
                     "throughput_tok_per_s": 10.0,
                     "client_request_metrics": {
+                        "ttft_s": {"mean": 0.02, "p50": 0.01, "p95": 0.02, "p99": 0.03},
+                        "tpot_s": {"mean": 0.01, "p50": 0.01, "p95": 0.02, "p99": 0.03},
                         "total_latency_s": {"p50": 0.1, "p95": 0.2, "p99": 0.3}
                     }
                 }, f)
@@ -516,6 +523,8 @@ class TestRunSweep:
                     "throughput_req_per_s": throughput,
                     "throughput_tok_per_s": 10.0,
                     "client_request_metrics": {
+                        "ttft_s": {"mean": 0.02, "p50": 0.01, "p95": 0.02, "p99": 0.03},
+                        "tpot_s": {"mean": 0.01, "p50": 0.01, "p95": 0.02, "p99": 0.03},
                         "total_latency_s": {"p50": 0.1, "p95": 0.2, "p99": 0.3}
                     }
                 }, f)
@@ -547,6 +556,8 @@ class TestRunSweep:
                     "throughput_req_per_s": 1.0,
                     "throughput_tok_per_s": 10.0,
                     "client_request_metrics": {
+                        "ttft_s": {"mean": 0.02, "p50": 0.01, "p95": 0.02, "p99": 0.03},
+                        "tpot_s": {"mean": 0.01, "p50": 0.01, "p95": 0.02, "p99": 0.03},
                         "total_latency_s": {"p50": 0.1, "p95": 0.2, "p99": 0.3}
                     }
                 }, f)
@@ -575,6 +586,8 @@ class TestRunSweep:
                     "throughput_req_per_s": 1.0,
                     "throughput_tok_per_s": 10.0,
                     "client_request_metrics": {
+                        "ttft_s": {"mean": 0.02, "p50": 0.01, "p95": 0.02, "p99": 0.03},
+                        "tpot_s": {"mean": 0.01, "p50": 0.01, "p95": 0.02, "p99": 0.03},
                         "total_latency_s": {"p50": 0.1, "p95": 0.2, "p99": 0.3}
                     }
                 }, f)
@@ -603,6 +616,8 @@ class TestRunSweep:
                     "throughput_req_per_s": 1.0,
                     "throughput_tok_per_s": 10.0,
                     "client_request_metrics": {
+                        "ttft_s": {"mean": 0.02, "p50": 0.01, "p95": 0.02, "p99": 0.03},
+                        "tpot_s": {"mean": 0.01, "p50": 0.01, "p95": 0.02, "p99": 0.03},
                         "total_latency_s": {"p50": 0.1, "p95": 0.2, "p99": 0.3}
                     }
                 }, f)
