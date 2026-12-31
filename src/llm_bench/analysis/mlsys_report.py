@@ -458,7 +458,8 @@ def _plot_rq1(rq1: pd.DataFrame, outdir: Path, smoke: bool) -> None:
 
 def _plot_rq2(modes: List[ModeSweep], sat: pd.DataFrame, outdir: Path) -> None:
     plt.figure(figsize=(8, 5))
-    for mode in modes:
+    # Match the mode order (and hence colors) used by the RQ1 panels.
+    for mode in sorted(modes, key=lambda m: m.mode_id):
         d = mode.summary.sort_values("lambda_rps")
         metric = "steady_lat_p95_mean" if "steady_lat_p95_mean" in d else "lat_p95_mean"
         line, = plt.plot(d["lambda_rps"], d[metric], marker="o", label=mode.mode_id)
@@ -523,8 +524,7 @@ def write_markdown_summary(
 
     lines = [
         "# Streaming inference comparison", "",
-        "**Budget-limited smoke test. Use this run to verify the pipeline only.**" if smoke else "",
-        "",
+        *(["**Budget-limited smoke test. Use this run to verify the pipeline only.**", ""] if smoke else []),
         f"Checked {len(validation)} artifacts with {invalid} failed checks and {failures} failed requests.",
         "See [artifact validation](artifact_validation.csv) for individual checks. "
         "Review hardware, model revisions and traffic controls before drawing conclusions.", "",
